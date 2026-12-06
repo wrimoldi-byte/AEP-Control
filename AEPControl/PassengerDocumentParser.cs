@@ -55,7 +55,7 @@ public static class PassengerDocumentParser
             if (!match.Success) continue;
             var number = Compact(match.Groups["number"].Value);
             if (number.Length < 4 || number.Length > 20) continue;
-            var tail = line[match.Index + match.Length..].Trim();
+            var tail = line[(match.Index + match.Length)..].Trim();
             var remainder = tail.Split('/');
             string At(int n) => n < remainder.Length ? remainder[n].Trim() : "";
             var birth = ParseDate(At(0), true);
