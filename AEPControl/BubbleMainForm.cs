@@ -616,8 +616,10 @@ public sealed partial class BubbleMainForm : Form
 
     private async Task ReadPassengerDocumentsAsync()
     {
-        if (MessageBox.Show(this, "Abrí DOCS/OB desde el primer pasajero. Seleccioná la lista completa, incluyendo Nbr, Dest, C y todas las líneas DOCS. Esc detiene la captura. ¿Iniciar scroll automático?", "Leer DOCS · visa", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
-        if (SystemInformation.MouseWheelScrollLines < 1 || SystemInformation.MouseWheelScrollLines > 3)
+        var mode = MessageBox.Show(this, "Abrí DOCS/OB desde el primer pasajero. Seleccioná desde el Nbr hasta el final de las líneas DOCS, incluyendo Dest y C.\n\nSí: scroll automático.\nNo: probar solamente una pantalla.\nCancelar: salir.\nEsc detiene la lectura.", "Leer DOCS · visa", MessageBoxButtons.YesNoCancel);
+        if (mode == DialogResult.Cancel) return;
+        bool onePage = mode == DialogResult.No;
+        if (!onePage && (SystemInformation.MouseWheelScrollLines < 1 || SystemInformation.MouseWheelScrollLines > 3))
         {
             MessageBox.Show(this, "Configurá la rueda de Windows entre 1 y 3 líneas para evitar saltar pasajeros.", "Leer DOCS");
             return;
@@ -626,6 +628,7 @@ public sealed partial class BubbleMainForm : Form
         var visible = new HashSet<string>();
         var recognized = new HashSet<string>();
         var warnings = new HashSet<string>();
+        var diagnostics = new List<string>();
         var cursor = Cursor.Position;
         using var cancel = new CancellationTokenSource();
         var token = cancel.Token;
@@ -663,23 +666,33 @@ public sealed partial class BubbleMainForm : Form
                     var text = await OcrService.ReadCdcRowsAsync(frame);
                     var docs = PassengerDocumentParser.Parse(text);
                     var rows = PassengerDocumentParser.VisibleRows(text);
-                    // Alternate Windows OCR layout when the reconstructed rows miss DOCS.
-                    if (docs.Count < rows.Count || docs.Count == 0)
+                    int fullCount = docs.Count, narrowCount = 0, stripCount = 0;
+                    void MergeCandidate(string alternative)
                     {
-                        var alternative = await OcrService.ReadContinuousAsync(frame);
-                        var alternateDocs = PassengerDocumentParser.Parse(alternative);
-                        var alternateRows = PassengerDocumentParser.VisibleRows(alternative);
-                        // Do not merge unanchored conflicting destinations from two layouts.
-                        if (docs.Count == 0 && alternateDocs.Count > 0)
-                        { docs = alternateDocs; rows = alternateRows; }
-                        else
+                        var altDocs = PassengerDocumentParser.Parse(alternative);
+                        var altRows = PassengerDocumentParser.VisibleRows(alternative);
+                        rows.UnionWith(altRows);
+                        foreach (var candidate in altDocs)
                         {
-                            foreach (var candidate in alternateDocs)
-                                if (candidate.PassengerRow.Length > 0 && rows.Contains(candidate.PassengerRow) &&
-                                    candidate.Destination.Length > 0 && !docs.Any(d => d.Key == candidate.Key))
-                                    docs.Add(candidate);
+                            var existing = docs.FindIndex(d => d.Key == candidate.Key);
+                            if (existing < 0) docs.Add(candidate);
+                            else if (docs[existing].Destination.Length == 0 && candidate.Destination.Length > 0)
+                                docs[existing] = candidate;
                         }
                     }
+                    if (docs.Count < rows.Count || docs.Count == 0 || docs.Any(d => d.Destination.Length == 0))
+                    {
+                        var narrow = await OcrService.ReadDocsNarrowRowsAsync(frame);
+                        narrowCount = PassengerDocumentParser.Parse(narrow).Count;
+                        MergeCandidate(narrow);
+                    }
+                    if (docs.Count < rows.Count || docs.Count == 0)
+                    {
+                        var strips = await OcrService.ReadDocsLineStripsAsync(frame, token);
+                        stripCount = PassengerDocumentParser.Parse(strips).Count;
+                        MergeCandidate(strips);
+                    }
+                    diagnostics.Add($"Pantalla {page + 1}: filas={rows.Count}, OCR completo={fullCount}, recorte={narrowCount}, líneas={stripCount}, documentos={docs.Count}");
                     if (lastRows is not null && !lastRows.Overlaps(rows))
                         warnings.Add("Capturas sin filas comunes: posible salto o error OCR. Revisar continuidad.");
                     visible.UnionWith(rows);
@@ -697,6 +710,9 @@ public sealed partial class BubbleMainForm : Form
                     lastRows = rows;
                     previous?.Dispose();
                     previous = (Bitmap)frame.Clone();
+                    if (onePage) { warnings.Add("Prueba de una pantalla: lectura parcial, no es la lista completa."); break; }
+                    if (page == 0 && (docs.Count == 0 || (rows.Count >= 4 && docs.Count * 2 < rows.Count)))
+                    { warnings.Add("Primera pantalla con cobertura OCR insuficiente. Se detuvo el scroll para evitar omitir pasajeros. Ajustar recorte o escala de Sabre y repetir."); break; }
                     if (page == 149) warnings.Add("Límite de 150 capturas alcanzado. Continuar desde esta pantalla.");
                 }
             }
@@ -710,7 +726,12 @@ public sealed partial class BubbleMainForm : Form
         if (unique.Count == 0) warnings.Add("No se reconocieron documentos. Revisar el recorte y seleccionar desde Nbr hasta el final de las líneas DOCS.");
         if (unique.Values.Any(d => d.Destination.Length == 0)) warnings.Add("Hay documentos sin destino leído; verificar fila en Sabre.");
         _status.Text = $"DOCS: {unique.Count} documentos únicos. Verificar cobertura contra Sabre.";
-        using var results = new PassengerDocumentsForm(unique.Values.ToList(), string.Join("\n", warnings));
+        var resultDocs = unique.Values.ToList();
+        foreach (var rowNumber in visible.Except(recognized).OrderBy(x => int.Parse(x)))
+            resultDocs.Add(new PassengerDocument { PassengerRow = rowNumber });
+        resultDocs = resultDocs.OrderBy(d => int.TryParse(d.PassengerRow, out var number) ? number : int.MaxValue).ToList();
+        var coverage = $"Filas detectadas: {visible.Count} | filas con documento: {recognized.Count} | documentos únicos: {unique.Count}";
+        using var results = new PassengerDocumentsForm(resultDocs, coverage + "\r\n" + string.Join("\r\n", warnings), string.Join("\r\n", diagnostics));
         ShowForegroundDialog(results);
     }
 }

@@ -19,11 +19,11 @@ public sealed class PassengerDocumentsForm : Form
         public DocReview(PassengerDocument document) => Document = document;
     }
 
-    public PassengerDocumentsForm(IReadOnlyList<PassengerDocument> documents, string captureWarnings = "")
+    public PassengerDocumentsForm(IReadOnlyList<PassengerDocument> documents, string captureWarnings = "", string diagnostic = "")
     {
-        _documents = documents;
+        _documents = documents.Where(d => d.DocumentNumber.Length > 0).ToList();
         _reviews.AddRange(documents.Select(d => new DocReview(d)));
-        Text = $"Leer DOCS · Control visa — {documents.Count} documentos";
+        Text = $"Leer DOCS · Control visa — {_documents.Count} documentos / {documents.Count} registros";
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(1350, 680);
         MinimumSize = new Size(950, 450);
@@ -35,6 +35,8 @@ public sealed class PassengerDocumentsForm : Form
         var export = new Button { Text = "Exportar documentación Excel", AutoSize = true };
         export.Click += (_, _) => ExportToExcel();
         _query.Click += async (_, _) => await QueryAsync();
+        var diag = new Button { Text = "Copiar diagnóstico OCR (sin datos personales)", AutoSize = true };
+        diag.Click += (_, _) => { if (!string.IsNullOrWhiteSpace(diagnostic)) { Clipboard.SetText(diagnostic); MessageBox.Show(this, "Diagnóstico numérico copiado. No incluye documentos, nombres ni capturas."); } };
         var stop = new Button { Text = "Detener consulta", AutoSize = true };
         stop.Click += (_, _) => _cancel?.Cancel();
         _onlyAlerts.CheckedChanged += (_, _) => RenderRows();
@@ -45,7 +47,7 @@ public sealed class PassengerDocumentsForm : Form
         };
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 75, AutoScroll = true, Padding = new Padding(8) };
         bar.Controls.AddRange(new Control[] { new Label { Text = "Fecha de viaje:", AutoSize = true, Padding = new Padding(0, 10, 0, 0) },
-            _date, _query, stop, export, _onlyAlerts, _progress });
+            _date, _query, stop, export, diag, _onlyAlerts, _progress });
         _grid.Dock = DockStyle.Fill;
         _grid.AllowUserToAddRows = false;
         _grid.AllowUserToDeleteRows = false;
@@ -85,6 +87,7 @@ public sealed class PassengerDocumentsForm : Form
         {
             if (_onlyAlerts.Checked && r.Finding.Status == "Sin visa en principio") continue;
             var d = r.Document;
+            if (d.DocumentNumber.Length == 0) r.Finding = VisaFinding.Review("Fila visible, DOCS no reconocido: verificar manualmente.");
             var i = _grid.Rows.Add(r.Reviewed, d.PassengerRow, d.Surname, d.GivenNames, d.Nationality,
                 d.IssuingCountry, d.DocumentTypeName, d.Destination, d.ExpirationDateText, r.Finding.Status, r.Finding.Detail);
             var row = _grid.Rows[i]; row.Tag = r;
@@ -100,7 +103,7 @@ public sealed class PassengerDocumentsForm : Form
         if (settings.ProtectedKey.Length == 0 || !settings.FreeProjectConfirmed)
         { MessageBox.Show(this, "Primero configurá la clave de Gemini y un proyecto sin facturación en Configurar IA.", "Consulta visa"); return; }
         var date = _date.Value.Date;
-        var groups = _reviews.GroupBy(r => VisaProfile.FromDocument(r.Document, date)).ToList();
+        var groups = _reviews.Where(r => r.Document.DocumentNumber.Length > 0).GroupBy(r => VisaProfile.FromDocument(r.Document, date)).ToList();
         if (MessageBox.Show(this, $"Consultar hasta {groups.Count} perfiles distintos para {date:d}? Google Search puede no estar disponible en el plan gratuito o generar cargos si el proyecto tiene facturación. Confirmá que tu proyecto no tiene facturación. No se envían datos identificatorios.", "Consulta migratoria", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
         using var cancel = new CancellationTokenSource();
         _cancel = cancel; _query.Enabled = false; _date.Enabled = false;

@@ -191,6 +191,9 @@ internal static class Program
         Check(shortDates.Count == 2 && shortDates[0].BirthDate.Year == 1997 && shortDates[0].ExpirationDate.Year == 2030 && shortDates[1].BirthDate.Year == 1961, "DOCS accepts mixed two and four digit years and OCR spaces");
         var partial = PassengerDocumentParser.Parse("17 EJEMPLO SCL Y-N 3A\nP/CL/TEST1236/US/??/F/??/EJEMPLO/ANA");
         Check(partial.Count == 1 && partial[0].Nationality == "US" && partial[0].BirthDate == DateTime.MinValue && partial[0].ExpirationDate == DateTime.MinValue, "Unreadable dates retain nationality and require review");
+        var relaxed = PassengerDocumentParser.Parse("18 PRUEBA ANA LIM YM\nP PE TEST9876 PE 25 APR 1973 M 19 APR 2032 PRUEBA/ANA\n19 PRUEBA LUIS SCL Y-G\n1/CL/TEST9877/CL/10JAN1961/M/22NOV2029/PRUEBA/LUIS");
+        Check(relaxed.Count == 2 && relaxed[0].Nationality == "PE" && relaxed[0].Destination == "LIM" && relaxed[0].BirthDate.Year == 1973, "DOCS OCR tolerates missing separators and compact class");
+        Check(relaxed[1].DocumentType == "" && relaxed[1].Nationality == "CL", "DOCS uncertain type is not guessed");
         var profile = VisaProfile.FromDocument(docs[0], new DateTime(2026, 12, 6));
         var prompt = VisaLookupClient.BuildPrompt(profile, new DateTime(2026, 12, 6));
         Check(profile.Nationality == "USA" && profile.Issuer == "ARG" && !prompt.Contains("TEST0001") && !prompt.Contains("EJEMPLO"), "Visa request excludes identifying DOCS data");

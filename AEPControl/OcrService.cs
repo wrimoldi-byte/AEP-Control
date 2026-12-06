@@ -230,6 +230,72 @@ public static class OcrService
         return reconstructed;
     }
 
+    // DOCS is concentrated in the left part of Sabre. Read it enlarged,
+    // without icons/edits on the right competing with the document characters.
+    public static async Task<string> ReadDocsNarrowRowsAsync(Bitmap bitmap)
+    {
+        var engine = CreateEngines().First().Engine;
+        int width = Math.Clamp((int)(bitmap.Width * 0.72), 1, bitmap.Width);
+        using var crop = bitmap.Clone(new Rectangle(0, 0, width, bitmap.Height), PixelFormat.Format24bppRgb);
+        int scale = Math.Max(1, Math.Min(3, (int)OcrEngine.MaxImageDimension / Math.Max(crop.Width, crop.Height)));
+        using var enhanced = Enhance(crop, scale, 1.45f, false);
+        var result = await RecognizeResultAsync(enhanced, engine);
+        var words = result.Lines.SelectMany(line => line.Words)
+            .Select(word => new CdcOcrWord(word.Text, word.BoundingRect.X, word.BoundingRect.Y,
+                word.BoundingRect.Width, word.BoundingRect.Height));
+        return CdcOcrLayout.BuildRows(words);
+    }
+
+    // Last resort: isolate each horizontal text band before OCR. Sabre
+    // alternates a passenger header and one or more DOCS bands. Ignore solid
+    // row separators and preserve top-to-bottom order. No screenshots saved.
+    public static async Task<string> ReadDocsLineStripsAsync(Bitmap bitmap, CancellationToken token)
+    {
+        var engine = CreateEngines().First().Engine;
+        int width = Math.Clamp((int)(bitmap.Width * 0.78), 1, bitmap.Width);
+        var bands = new List<(int Top, int Bottom)>();
+        int start = -1, last = -1;
+        for (int y = 0; y < bitmap.Height; y++)
+        {
+            int ink = 0, samples = 0;
+            for (int x = 1; x < width; x += 2)
+            {
+                var c = bitmap.GetPixel(x, y);
+                if ((c.R * 299 + c.G * 587 + c.B * 114) / 1000 < 155) ink++;
+                samples++;
+            }
+            bool text = ink >= 3 && ink < samples * 0.48;
+            if (text)
+            {
+                if (start < 0) start = y;
+                last = y;
+            }
+            else if (start >= 0 && y - last > 2)
+            {
+                if (last - start + 1 >= 4 && last - start + 1 <= 60) bands.Add((start, last + 1));
+                start = -1;
+            }
+        }
+        if (start >= 0 && last - start + 1 >= 4 && last - start + 1 <= 60) bands.Add((start, last + 1));
+        var lines = new List<string>();
+        for (int i = 0; i < bands.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var (top, bottom) = bands[i];
+            top = Math.Max(i == 0 ? 0 : bands[i - 1].Bottom, top - 4);
+            bottom = Math.Min(i == bands.Count - 1 ? bitmap.Height : bands[i + 1].Top, bottom + 4);
+            if (bottom <= top) continue;
+            using var strip = bitmap.Clone(new Rectangle(0, top, width, bottom - top), PixelFormat.Format24bppRgb);
+            int scale = Math.Max(1, Math.Min(4, (int)OcrEngine.MaxImageDimension / Math.Max(strip.Width, strip.Height)));
+            using var enhanced = Enhance(strip, scale, 1.5f, false);
+            using var padded = new Bitmap(enhanced.Width, enhanced.Height + 24, PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(padded)) { g.Clear(Color.White); g.DrawImageUnscaled(enhanced, 0, 12); }
+            var result = await RecognizeResultAsync(padded, engine);
+            if (!string.IsNullOrWhiteSpace(result.Text)) lines.Add(result.Text);
+        }
+        return string.Join("\n", lines);
+    }
+
     private static IEnumerable<(string Language, OcrEngine Engine)> CreateEngines()
     {
         var created = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

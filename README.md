@@ -1,3 +1,8 @@
+## v2.34.2 — OCR DOCS por zonas y líneas
+
+- Lectura local de pantalla completa, recorte izquierdo ampliado y bandas horizontales separadas cuando faltan documentos. Admite separadores OCR perdidos si la estructura sigue siendo inequívoca; no infiere tipo I de 1/L.
+- Modo prueba de una pantalla; si la cobertura inicial es insuficiente, detiene el scroll para corregir el recorte. Las filas visibles sin DOCS aparecen como revisión, no se ocultan. Copia de diagnóstico numérico sin datos personales. No se certifica que todas las filas ni todos los destinos se hayan leído.
+
 ## v2.34.1 — Corrección OCR DOCS
 
 - Acepta fechas Sabre con año de dos o cuatro dígitos y espacios OCR. Si la fecha no puede interpretarse, conserva la nacionalidad y marca revisión. No inventa fechas ambiguas de nacimiento.

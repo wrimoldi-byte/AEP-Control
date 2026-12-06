@@ -5,15 +5,29 @@ namespace AEPControl;
 
 public static class PassengerDocumentParser
 {
+    // Windows OCR may return slashes as backslash/vertical bar or separate
+    // the fields with spaces. Never guess the country from the document number.
     private static readonly Regex Prefix = new(
-        @"^\s*(?:SSR\s+DOCS\s+)?(?<type>[IP])\s*/\s*(?<issuer>[A-Z](?:\s*[A-Z]){1,2})\s*/\s*(?<number>[A-Z0-9][A-Z0-9 ]{2,24})\s*/\s*(?<nat>[A-Z](?:\s*[A-Z]){1,2})\s*(?:/|$)",
+        @"(?<![A-Z0-9])(?<type>[IP1L])\s*/\s*(?<issuer>[A-Z](?:\s*[A-Z]){1,2})\s*/\s*(?<number>[A-Z0-9][A-Z0-9 ]{2,24})\s*/\s*(?<nat>[A-Z](?:\s*[A-Z]){1,2})\s*(?:/|$)",
+        RegexOptions.Compiled);
+    private static readonly Regex SpacedPrefix = new(
+        @"(?<![A-Z0-9])(?<type>[IP1L])(?:\s*/\s*|\s+)(?<issuer>[A-Z]{2,3})(?:\s*/\s*|\s+)(?<number>[A-Z0-9]{4,20})(?:\s*/\s*|\s+)(?<nat>[A-Z]{2,3})(?:\s*/\s*|\s+)(?=\d{2}\s*[A-Z]{3}\s*\d{2,4}\b)",
         RegexOptions.Compiled);
     private static readonly Regex Header = new(
-        @"^\s*(?<row>\d{1,4})\s+.+?\b(?<dest>[A-Z]{3})\s+[A-Z]\s*[-–]?\s*[A-Z]\s+(?:\d{1,3}\s*[A-Z]|\*|NB|\d+\b)",
+        @"^\s*(?<row>\d{1,4})\s+.+?\b(?<dest>[A-Z]{3})\s+[JYWCF]\s*[-–]?\s*[A-Z]\b",
         RegexOptions.Compiled);
     private static readonly Regex RowStart = new(@"^\s*(?<row>\d{1,4})\s+[A-Z]", RegexOptions.Compiled);
+    private static readonly Regex SpacedTail = new(
+        @"^(?<birth>\d{2}\s*[A-Z]{3}\s*\d{2,4})(?:\s*/\s*|\s+)(?<sex>[FMXU]I?)(?:\s*/\s*|\s+)(?<expiry>\d{2}\s*[A-Z]{3}\s*\d{2,4})(?:\s*/\s*|\s+)?(?<names>.*)$", RegexOptions.Compiled);
+
+    private static Match FindPrefix(string line)
+    {
+        var m = Prefix.Match(line);
+        return m.Success ? m : SpacedPrefix.Match(line);
+    }
 
     public static HashSet<string> VisibleRows(string text) => Normalize(text).Split('\n')
+        .Where(line => !FindPrefix(line).Success)
         .Select(line => RowStart.Match(line)).Where(m => m.Success)
         .Select(m => m.Groups["row"].Value).ToHashSet(StringComparer.Ordinal);
 
@@ -26,40 +40,55 @@ public static class PassengerDocumentParser
         for (int i = 0; i < lines.Length; i++)
         {
             var line = lines[i];
-            if (RowStart.IsMatch(line))
+            var match = FindPrefix(line);
+            if (!match.Success && RowStart.IsMatch(line))
             {
                 row = RowStart.Match(line).Groups["row"].Value;
                 var header = Header.Match(line);
                 destination = header.Success ? header.Groups["dest"].Value : "";
                 continue;
             }
-            // OCR may split DOCS across lines. Join only an explicit slash continuation.
             while (i + 1 < lines.Length && !RowStart.IsMatch(lines[i + 1]) &&
                 (line.TrimEnd().EndsWith('/') || lines[i + 1].TrimStart().StartsWith('/')))
-            {
                 line += " " + lines[++i].Trim();
-            }
-            var match = Prefix.Match(line);
+            match = FindPrefix(line);
             if (!match.Success) continue;
             var number = Compact(match.Groups["number"].Value);
             if (number.Length < 4 || number.Length > 20) continue;
-            var remainder = line[match.Length..].Split('/');
+            var tail = line[match.Index + match.Length..].Trim();
+            var remainder = tail.Split('/');
             string At(int n) => n < remainder.Length ? remainder[n].Trim() : "";
             var birth = ParseDate(At(0), true);
             var expiry = ParseDate(At(2), false);
             var names = Regex.Replace(string.Join("/", remainder.Skip(4)), @"/S\d+\s*$", "");
+            var surname = At(3);
             var sex = Compact(At(1));
+            if (birth == DateTime.MinValue || expiry == DateTime.MinValue)
+            {
+                var spaced = SpacedTail.Match(tail);
+                if (spaced.Success)
+                {
+                    birth = ParseDate(spaced.Groups["birth"].Value, true);
+                    expiry = ParseDate(spaced.Groups["expiry"].Value, false);
+                    sex = spaced.Groups["sex"].Value;
+                    var nameParts = spaced.Groups["names"].Value.Split('/');
+                    surname = nameParts.Length > 1 ? nameParts[0] : "";
+                    names = nameParts.Length > 1 ? string.Join(" ", nameParts.Skip(1)) : spaced.Groups["names"].Value;
+                }
+            }
             if (!Regex.IsMatch(sex, @"^[FMXU]I?$")) sex = "";
+            var type = match.Groups["type"].Value;
             var document = new PassengerDocument
             {
-                DocumentType = match.Groups["type"].Value,
+                // 1/L may represent I but we cannot safely infer the actual document type.
+                DocumentType = type is "I" or "P" ? type : "",
                 IssuingCountry = Compact(match.Groups["issuer"].Value),
                 DocumentNumber = number,
                 Nationality = Compact(match.Groups["nat"].Value),
                 BirthDate = birth,
                 ExpirationDate = expiry,
                 Sex = sex,
-                Surname = CleanName(At(3)),
+                Surname = CleanName(surname),
                 GivenNames = CleanName(names.Replace('/', ' ')),
                 Destination = destination,
                 PassengerRow = row
@@ -102,5 +131,5 @@ public static class PassengerDocumentParser
     private static string Compact(string value) => Regex.Replace(value, @"\s+", "");
     private static string CleanName(string value) => Regex.Replace(value.Trim(), @"\s+", " ");
     private static string Normalize(string value) => Regex.Replace(value.ToUpperInvariant()
-        .Replace('\r', '\n').Replace('—', '-').Replace('–', '-').Replace('／', '/').Replace('∕', '/'), @"[ \t]+", " ");
+        .Replace('\r', '\n').Replace('—', '-').Replace('–', '-').Replace('／', '/').Replace('∕', '/').Replace('\\', '/').Replace('|', '/'), @"[ \t]+", " ");
 }
