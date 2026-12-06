@@ -616,62 +616,81 @@ public sealed partial class BubbleMainForm : Form
 
     private async Task ReadPassengerDocumentsAsync()
     {
-        _status.Text = "Seleccioná el área de documentación DOCS/OB. Cada pantalla se leerá por separado mientras hacés scroll.";
-        Hide();
-        await Task.Delay(250);
-        using var selector = new SelectionForm();
-        if (selector.ShowDialog() != DialogResult.OK)
+        if (MessageBox.Show(this, "Abrí DOCS/OB desde el primer pasajero. Seleccioná la lista completa, incluyendo Nbr, Dest, C y todas las líneas DOCS. Esc detiene la captura. ¿Iniciar scroll automático?", "Leer DOCS · visa", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+        if (SystemInformation.MouseWheelScrollLines < 1 || SystemInformation.MouseWheelScrollLines > 3)
         {
-            Show(); Activate(); _status.Text = "Lectura de documentación cancelada."; return;
+            MessageBox.Show(this, "Configurá la rueda de Windows entre 1 y 3 líneas para evitar saltar pasajeros.", "Leer DOCS");
+            return;
         }
-
-        var area = selector.SelectedArea;
         var unique = new Dictionary<string, PassengerDocument>(StringComparer.OrdinalIgnoreCase);
-        var passes = 0;
-        var finishRequested = false;
-        _cts = new CancellationTokenSource();
-        _bubble = new BubbleForm("Documentación PAX", BubbleMode.PassengerDocuments);
-        _bubble.FinishRequested += (_, _) => finishRequested = true;
-        _bubble.Show();
-
-        void ProcessScreen(string text)
-        {
-            foreach (var doc in PassengerDocumentParser.Parse(text))
-                unique[doc.Key] = doc;
-        }
-
+        var visible = new HashSet<string>();
+        var recognized = new HashSet<string>();
+        var warnings = new HashSet<string>();
+        var cursor = Cursor.Position;
+        using var cancel = new CancellationTokenSource();
+        var token = cancel.Token;
+        Hide();
         try
         {
-            while (!_cts.IsCancellationRequested)
+            await Task.Delay(250, token);
+            using var selector = new SelectionForm();
+            if (selector.ShowDialog() != DialogResult.OK) return;
+            var area = selector.SelectedArea;
+            Bitmap? previous = null;
+            HashSet<string>? lastRows = null;
+            var unchanged = 0;
+            var moved = false;
+            try
             {
-                using var bmp = new Bitmap(area.Width, area.Height);
-                using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(area.Location, Point.Empty, area.Size);
-                var text = await OcrService.ReadContinuousAsync(bmp);
-                if (!string.IsNullOrWhiteSpace(text))
+                for (var page = 0; page < 150; page++)
                 {
-                    ProcessScreen(text);
-                    passes++;
-                    _bubble.UpdatePassengerDocumentCount(unique.Count, passes);
+                    if ((GetAsyncKeyState((int)Keys.Escape) & 0x8000) != 0) throw new OperationCanceledException();
+                    using var frame = previous is null
+                        ? await CaptureStableAreaAsync(area, token)
+                        : await ScrollAndCaptureAsync(area, -120, previous, token);
+                    if (previous is not null && FramesAreSimilar(previous, frame))
+                    {
+                        if (++unchanged >= 2)
+                        {
+                            warnings.Add(moved ? "El scroll dejó de moverse: comprobar que Sabre llegó al último pasajero." :
+                                "El scroll no respondió. Solo se leyó la primera pantalla; comprobar foco o continuar manualmente en otro recorte.");
+                            break;
+                        }
+                        continue;
+                    }
+                    if (previous is not null) moved = true;
+                    unchanged = 0;
+                    var text = await OcrService.ReadCdcRowsAsync(frame);
+                    var rows = PassengerDocumentParser.VisibleRows(text);
+                    if (lastRows is not null && !lastRows.Overlaps(rows))
+                        warnings.Add("Capturas sin filas comunes: posible salto o error OCR. Revisar continuidad.");
+                    visible.UnionWith(rows);
+                    if (rows.Count == 0) warnings.Add("Una pantalla no mostró números de pasajero reconocibles.");
+                    foreach (var doc in PassengerDocumentParser.Parse(text))
+                    {
+                        if (doc.PassengerRow.Length > 0) recognized.Add(doc.PassengerRow);
+                        if (!unique.TryGetValue(doc.Key, out var prior) ||
+                            (prior.Destination.Length == 0 && doc.Destination.Length > 0))
+                            unique[doc.Key] = doc;
+                        else if (prior.Destination.Length > 0 && doc.Destination.Length > 0 && prior.Destination != doc.Destination)
+                            warnings.Add("Hay registros con destinos OCR contradictorios: verificar la lista en Sabre.");
+                    }
+                    lastRows = rows;
+                    previous?.Dispose();
+                    previous = (Bitmap)frame.Clone();
+                    if (page == 149) warnings.Add("Límite de 150 capturas alcanzado. Continuar desde esta pantalla.");
                 }
-
-                if (finishRequested)
-                {
-                    _cts.Cancel();
-                    break;
-                }
-
-                await Task.Delay(900, _cts.Token);
             }
+            finally { previous?.Dispose(); }
         }
-        catch (OperationCanceledException) { }
-        finally
-        {
-            _bubble?.Close();
-            _bubble = null;
-            Show();
-            Activate();
-        }
-
-        _status.Text = $"Documentación terminada: {unique.Count} registros únicos.";
+        catch (OperationCanceledException) { warnings.Add("Captura detenida: resultados parciales."); }
+        catch (Exception ex) { warnings.Add("Lectura interrumpida: " + ex.Message); }
+        finally { Cursor.Position = cursor; Show(); Activate(); }
+        if (visible.Except(recognized).Any())
+            warnings.Add("Filas visibles sin DOCS legible: " + string.Join(", ", visible.Except(recognized).OrderBy(x => int.Parse(x))));
+        if (unique.Count == 0) warnings.Add("No se reconocieron documentos. Revisar el recorte.");
+        _status.Text = $"DOCS: {unique.Count} documentos únicos. Verificar cobertura contra Sabre.";
+        using var results = new PassengerDocumentsForm(unique.Values.ToList(), string.Join("\n", warnings));
+        ShowForegroundDialog(results);
     }
 }

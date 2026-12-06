@@ -178,8 +178,24 @@ internal static class Program
     }
 
     [STAThread]
+    private static void TestDocsVisa()
+    {
+        var text = "1 EJEMPLO ANA LIM Y-O 4A\nP/AR/TEST0001/US/01JAN1990/F/01JAN2030/EJEMPLO/ANA\n" +
+            "P/PER/TEST0002/PER/01JAN2026/FI/01JAN2030/EJEMPLO/ALMA/LUZ/S1\n" +
+            "2 PRUEBA JUAN SCL Y-N 6F\nI/CO/TEST0003/CO/01JAN1980/M/01JAN2030/PRUEBA/JUAN";
+        var docs = PassengerDocumentParser.Parse(text);
+        Check(docs.Count == 3 && docs[1].Sex == "FI" && docs[1].GivenNames == "ALMA LUZ", "DOCS preserves infant and multiple names");
+        Check(docs[0].Nationality == "US" && docs[0].IssuingCountry == "AR" && docs[0].Destination == "LIM" && docs[2].Destination == "SCL", "DOCS separates issuer, nationality and row destination");
+        Check(PassengerDocumentParser.VisibleRows(text).Count == 2, "DOCS counts visible passenger headers");
+        var profile = VisaProfile.FromDocument(docs[0], new DateTime(2026, 12, 6));
+        var prompt = VisaLookupClient.BuildPrompt(profile, new DateTime(2026, 12, 6));
+        Check(profile.Nationality == "USA" && profile.Issuer == "ARG" && !prompt.Contains("TEST0001") && !prompt.Contains("EJEMPLO"), "Visa request excludes identifying DOCS data");
+        Check(VisaLookupClient.ParseResponse("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"SIN_VISA_EN_PRINCIPIO\"}]}}]}").Status == "Revisar", "Ungrounded visa advice fails closed");
+    }
+
     private static void Main()
     {
+        TestDocsVisa();
         TestStitching();
         TestCdcBkupReader();
         TestCdcBkupSabreLayout();

@@ -1,3 +1,11 @@
+## v2.34.0 — DOCS: filtro preventivo de visa (experimental)
+
+- Abrir DOCS/OB desde el inicio y marcar todas las columnas hasta Dest/C y las líneas DOCS completas. Configurar la rueda Windows a 1–3 líneas; captura automática local con solapamiento, Escape detiene. Verificar que llegó al final y que no faltan filas ni infantes. Los avisos de cobertura no garantizan lectura completa.
+- Se toma nacionalidad del cuarto campo DOCS, no del emisor. Se conservan líneas de adulto e infante y se agrupan consultas por nacionalidad/emisor/tipo/destino visible/grupo etario/fecha. Dest no prueba itinerario completo.
+- Confirmar fecha y pulsar Consultar visa; requiere Gemini configurado y disponibilidad de Google Search en el modelo/proyecto. No envía imágenes, nombres, números de documento ni fechas de nacimiento. Puede no estar disponible en el plan gratuito; comprobar costos. La caché en memoria dura durante la ventana y solo para consultas con fuentes en el mismo día.
+- Los resultados son indicios, no autorización de embarque. Abrir detalle con doble clic, verificar autoridad y vigencia de las fuentes y revisar Timatic, ruta completa, residencia, motivo, visados y excepciones. Sin fuentes verificables o ante errores, Revisar. El Excel conserva el formato documental anterior, sin conclusiones de visa.
+- No hay conexión Timatic ni base de datos oficial persistente. No se certifica cobertura OCR ni reglas migratorias de forma automática.
+
 ## v2.33.2 — Corrección de CDC BKUP en Sabre
 
 - Reconoce numeración de fila confundida por OCR (`9` como `S`): ya no pierde a un pasajero cuyo número de fila fue leído como S.

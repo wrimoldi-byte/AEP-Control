@@ -5,6 +5,8 @@ public sealed class PassengerDocument
     public string DocumentType { get; init; } = string.Empty;
     public string IssuingCountry { get; init; } = string.Empty;
     public string DocumentNumber { get; init; } = string.Empty;
+    public string Destination { get; init; } = string.Empty;
+    public string PassengerRow { get; init; } = string.Empty;
     public string Nationality { get; init; } = string.Empty;
     public DateTime BirthDate { get; init; }
     public string Sex { get; init; } = string.Empty;
