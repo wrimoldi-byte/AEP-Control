@@ -22,7 +22,7 @@ public sealed class TesseractDocsReader : IDisposable
     public string Read(Bitmap bitmap, PageSegMode mode = PageSegMode.SingleBlock)
     {
         using var stream = new MemoryStream();
-        bitmap.Save(stream, ImageFormat.Png);
+        bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
         using var pix = Pix.LoadFromMemory(stream.ToArray());
         using var page = _engine.Process(pix, mode);
         return page.GetText() ?? "";
