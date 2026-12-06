@@ -124,8 +124,10 @@ public sealed class PassengerDocumentsForm : Form
                 foreach (var r in group)
                 {
                     r.Reviewed = false;
-                    r.Finding = r.Document.ExpirationDate.Date < date
-                        ? VisaFinding.Review("Documento vencido según OCR. Verificar documento y Timatic.")
+                    r.Finding = r.Document.ExpirationDate == DateTime.MinValue || r.Document.BirthDate == DateTime.MinValue
+                        ? new VisaFinding("Revisar", "Fecha de nacimiento o vencimiento dudosa. " + finding.Status + ": " + finding.Detail, finding.Sources, finding.CheckedAt)
+                        : r.Document.ExpirationDate.Date < date
+                        ? new VisaFinding("Revisar", "Documento vencido según OCR. " + finding.Status + ": " + finding.Detail, finding.Sources, finding.CheckedAt)
                         : finding;
                 }
                 RenderRows();

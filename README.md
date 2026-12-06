@@ -1,3 +1,9 @@
+## v2.34.1 — Corrección OCR DOCS
+
+- Acepta fechas Sabre con año de dos o cuatro dígitos y espacios OCR. Si la fecha no puede interpretarse, conserva la nacionalidad y marca revisión. No inventa fechas ambiguas de nacimiento.
+- OCR alternativo local cuando la reconstrucción por filas omite documentos. Conserva registros parciales e informa destinos ilegibles. Verificar cobertura en Sabre.
+- Se actualiza el título con la versión real del ejecutable.
+
 ## v2.34.0 — DOCS: filtro preventivo de visa (experimental)
 
 - Abrir DOCS/OB desde el inicio y marcar todas las columnas hasta Dest/C y las líneas DOCS completas. Configurar la rueda Windows a 1–3 líneas; captura automática local con solapamiento, Escape detiene. Verificar que llegó al final y que no faltan filas ni infantes. Los avisos de cobertura no garantizan lectura completa.

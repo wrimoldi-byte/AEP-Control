@@ -25,7 +25,7 @@ public sealed partial class BubbleMainForm : Form
 
     public BubbleMainForm()
     {
-        Text = "AEP Control v2.27.0 — edición directa en tabla";
+        Text = $"AEP Control v{Assembly.GetExecutingAssembly().GetName().Version?.ToString(3)}";
         StartPosition = FormStartPosition.CenterScreen;
         Size = new Size(1280, 720);
         TopMost = true;
@@ -661,16 +661,35 @@ public sealed partial class BubbleMainForm : Form
                     if (previous is not null) moved = true;
                     unchanged = 0;
                     var text = await OcrService.ReadCdcRowsAsync(frame);
+                    var docs = PassengerDocumentParser.Parse(text);
                     var rows = PassengerDocumentParser.VisibleRows(text);
+                    // Alternate Windows OCR layout when the reconstructed rows miss DOCS.
+                    if (docs.Count < rows.Count || docs.Count == 0)
+                    {
+                        var alternative = await OcrService.ReadContinuousAsync(frame);
+                        var alternateDocs = PassengerDocumentParser.Parse(alternative);
+                        var alternateRows = PassengerDocumentParser.VisibleRows(alternative);
+                        // Do not merge unanchored conflicting destinations from two layouts.
+                        if (docs.Count == 0 && alternateDocs.Count > 0)
+                        { docs = alternateDocs; rows = alternateRows; }
+                        else
+                        {
+                            foreach (var candidate in alternateDocs)
+                                if (candidate.PassengerRow.Length > 0 && rows.Contains(candidate.PassengerRow) &&
+                                    candidate.Destination.Length > 0 && !docs.Any(d => d.Key == candidate.Key))
+                                    docs.Add(candidate);
+                        }
+                    }
                     if (lastRows is not null && !lastRows.Overlaps(rows))
                         warnings.Add("Capturas sin filas comunes: posible salto o error OCR. Revisar continuidad.");
                     visible.UnionWith(rows);
                     if (rows.Count == 0) warnings.Add("Una pantalla no mostró números de pasajero reconocibles.");
-                    foreach (var doc in PassengerDocumentParser.Parse(text))
+                    foreach (var doc in docs)
                     {
                         if (doc.PassengerRow.Length > 0) recognized.Add(doc.PassengerRow);
                         if (!unique.TryGetValue(doc.Key, out var prior) ||
-                            (prior.Destination.Length == 0 && doc.Destination.Length > 0))
+                            (prior.Destination.Length == 0 && doc.Destination.Length > 0) ||
+                            (prior.Destination == doc.Destination && prior.BirthDate == DateTime.MinValue && doc.BirthDate != DateTime.MinValue))
                             unique[doc.Key] = doc;
                         else if (prior.Destination.Length > 0 && doc.Destination.Length > 0 && prior.Destination != doc.Destination)
                             warnings.Add("Hay registros con destinos OCR contradictorios: verificar la lista en Sabre.");
@@ -688,7 +707,8 @@ public sealed partial class BubbleMainForm : Form
         finally { Cursor.Position = cursor; Show(); Activate(); }
         if (visible.Except(recognized).Any())
             warnings.Add("Filas visibles sin DOCS legible: " + string.Join(", ", visible.Except(recognized).OrderBy(x => int.Parse(x))));
-        if (unique.Count == 0) warnings.Add("No se reconocieron documentos. Revisar el recorte.");
+        if (unique.Count == 0) warnings.Add("No se reconocieron documentos. Revisar el recorte y seleccionar desde Nbr hasta el final de las líneas DOCS.");
+        if (unique.Values.Any(d => d.Destination.Length == 0)) warnings.Add("Hay documentos sin destino leído; verificar fila en Sabre.");
         _status.Text = $"DOCS: {unique.Count} documentos únicos. Verificar cobertura contra Sabre.";
         using var results = new PassengerDocumentsForm(unique.Values.ToList(), string.Join("\n", warnings));
         ShowForegroundDialog(results);

@@ -14,7 +14,7 @@ public sealed class PassengerDocument
     public string Surname { get; init; } = string.Empty;
     public string GivenNames { get; init; } = string.Empty;
 
-    public string Key => $"{DocumentType}|{IssuingCountry}|{DocumentNumber}|{Surname}|{GivenNames}|{BirthDate:yyyyMMdd}".ToUpperInvariant();
+    public string Key => $"{DocumentType}|{IssuingCountry}|{DocumentNumber}|{Nationality}".ToUpperInvariant();
 
     public string DocumentTypeName => DocumentType switch
     {
@@ -32,6 +32,6 @@ public sealed class PassengerDocument
         }
     }
 
-    public string BirthDateText => BirthDate.ToString("dd/MM/yyyy");
-    public string ExpirationDateText => ExpirationDate.ToString("dd/MM/yyyy");
+    public string BirthDateText => BirthDate == DateTime.MinValue ? "Revisar" : BirthDate.ToString("dd/MM/yyyy");
+    public string ExpirationDateText => ExpirationDate == DateTime.MinValue ? "Revisar" : ExpirationDate.ToString("dd/MM/yyyy");
 }

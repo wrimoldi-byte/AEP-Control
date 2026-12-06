@@ -8,8 +8,8 @@ public sealed record VisaProfile(string Nationality, string Issuer, string Docum
 {
     public static VisaProfile FromDocument(PassengerDocument doc, DateTime date)
     {
-        var age = date.Year - doc.BirthDate.Year;
-        if (doc.BirthDate.Date > date.Date.AddYears(-age)) age--;
+        var age = doc.BirthDate == DateTime.MinValue ? -1 : date.Year - doc.BirthDate.Year;
+        if (age >= 0 && doc.BirthDate.Date > date.Date.AddYears(-age)) age--;
         return new VisaProfile(Country(doc.Nationality), Country(doc.IssuingCountry), doc.DocumentType,
             doc.Destination, age < 0 ? "DESCONOCIDA" : age < 2 ? "INFANTE" : age < 18 ? "MENOR" : "ADULTO");
     }
@@ -22,7 +22,7 @@ public sealed record VisaProfile(string Nationality, string Issuer, string Docum
     };
     public bool IsValid => Regex.IsMatch(Nationality, @"^[A-Z]{2,3}$") &&
         Regex.IsMatch(Issuer, @"^[A-Z]{2,3}$") && Regex.IsMatch(Destination, @"^[A-Z]{3}$") &&
-        DocumentType is "P" or "I" && AgeBand != "DESCONOCIDA";
+        DocumentType is "P" or "I";
 }
 
 public sealed record VisaFinding(string Status, string Detail, string Sources, DateTime CheckedAt)

@@ -187,6 +187,10 @@ internal static class Program
         Check(docs.Count == 3 && docs[1].Sex == "FI" && docs[1].GivenNames == "ALMA LUZ", "DOCS preserves infant and multiple names");
         Check(docs[0].Nationality == "US" && docs[0].IssuingCountry == "AR" && docs[0].Destination == "LIM" && docs[2].Destination == "SCL", "DOCS separates issuer, nationality and row destination");
         Check(PassengerDocumentParser.VisibleRows(text).Count == 2, "DOCS counts visible passenger headers");
+        var shortDates = PassengerDocumentParser.Parse("15 PRUEBA ANA SCL Y-O 26C 0\nP/CL/TEST1234/CL/04APR97/F/30DEC30/PRUEBA/ANA\n16 PRUEBA LUIS SCL Y-G 24D\nI/CL/TEST1235/CL/10 JAN 1961/M/22 NOV 2029/PRUEBA/LUIS");
+        Check(shortDates.Count == 2 && shortDates[0].BirthDate.Year == 1997 && shortDates[0].ExpirationDate.Year == 2030 && shortDates[1].BirthDate.Year == 1961, "DOCS accepts mixed two and four digit years and OCR spaces");
+        var partial = PassengerDocumentParser.Parse("17 EJEMPLO SCL Y-N 3A\nP/CL/TEST1236/US/??/F/??/EJEMPLO/ANA");
+        Check(partial.Count == 1 && partial[0].Nationality == "US" && partial[0].BirthDate == DateTime.MinValue && partial[0].ExpirationDate == DateTime.MinValue, "Unreadable dates retain nationality and require review");
         var profile = VisaProfile.FromDocument(docs[0], new DateTime(2026, 12, 6));
         var prompt = VisaLookupClient.BuildPrompt(profile, new DateTime(2026, 12, 6));
         Check(profile.Nationality == "USA" && profile.Issuer == "ARG" && !prompt.Contains("TEST0001") && !prompt.Contains("EJEMPLO"), "Visa request excludes identifying DOCS data");
