@@ -20,6 +20,53 @@ public static class PassengerDocumentParser
     private static readonly Regex SpacedTail = new(
         @"^(?<birth>\d{2}\s*[A-Z]{3}\s*\d{2,4})(?:\s*/\s*|\s+)(?<sex>[FMXU]I?)(?:\s*/\s*|\s+)(?<expiry>\d{2}\s*[A-Z]{3}\s*\d{2,4})(?:\s*/\s*|\s+)?(?<names>.*)$", RegexOptions.Compiled);
 
+    // Anchor a partial DOCS to the country immediately before an identifiable
+    // birth date. This does not depend on all initial slashes surviving OCR.
+    private static readonly Regex PartialCountryDate = new(
+        @"(?<=[0-9/\s])(?<nat>[A-Z]{2,3})\s*[/ ]*\s*(?<birth>\d{2}\s*(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*\d{2,4})(?=$|[\s/]|[FMXU])",
+        RegexOptions.Compiled);
+    private static readonly Regex PartialStart = new(@"^\s*(?:SSR\s+DOCS\s+)?(?<type>[IP1L])", RegexOptions.Compiled);
+    private static readonly HashSet<string> CountryCodes = CultureInfo.GetCultures(CultureTypes.SpecificCultures)
+        .Select(c => { try { return new RegionInfo(c.Name); } catch (ArgumentException) { return null; } })
+        .Where(r => r is not null).SelectMany(r => new[] { r!.TwoLetterISORegionName, r.ThreeLetterISORegionName })
+        .Concat(new[] { "XK", "XKX" }).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    private static bool IsCountry(string code) => CountryCodes.Contains(code);
+
+    private static PassengerDocument? RecoverPartial(string line, string row, string destination)
+    {
+        var start = PartialStart.Match(line);
+        if (!start.Success) return null;
+        var candidates = PartialCountryDate.Matches(line).Cast<Match>()
+            .Where(m => IsCountry(m.Groups["nat"].Value) &&
+                line[..m.Index].Count(char.IsDigit) >= 4).ToList();
+        if (candidates.Count != 1) return null;
+        var m = candidates[0];
+        var before = line[..m.Index].TrimEnd('/', ' ');
+        var prefix = Regex.Match(before, @"^\s*(?:SSR\s+DOCS\s+)?(?<type>[IP1L])\s*[/ ]*\s*(?<issuer>[A-Z]{2,3})\s*[/ ]+\s*(?<number>[A-Z0-9 ]{4,20})$");
+        // Recover the issuer/type only when independently legible.
+        string issuer = "", type = "";
+        if (prefix.Success && IsCountry(prefix.Groups["issuer"].Value))
+        {
+            issuer = prefix.Groups["issuer"].Value;
+            if (prefix.Groups["type"].Value is "P" or "I") type = prefix.Groups["type"].Value;
+        }
+        var tail = line[m.Index..];
+        var rest = tail[(m.Length)..].TrimStart(' ', '/');
+        var parts = rest.Split('/');
+        var sex = parts.Length > 0 && Regex.IsMatch(Compact(parts[0]), @"^[FMXU]I?$") ? Compact(parts[0]) : "";
+        var expiry = parts.Length > 1 ? ParseDate(parts[1], false) : DateTime.MinValue;
+        var surname = parts.Length > 2 ? CleanName(parts[2]) : "";
+        var names = parts.Length > 3 ? CleanName(Regex.Replace(string.Join(" ", parts.Skip(3)), @"\s+S\d+\s*$", "")) : "";
+        return new PassengerDocument
+        {
+            PassengerRow = row, Destination = destination, Nationality = m.Groups["nat"].Value,
+            IssuingCountry = issuer, DocumentType = type,
+            BirthDate = ParseDate(m.Groups["birth"].Value, true), ExpirationDate = expiry,
+            Sex = sex, Surname = surname, GivenNames = names,
+            ReadingNote = "Nacionalidad recuperada de DOCS parcial. Verificar país, documento, nombre y fechas en Sabre."
+        };
+    }
+
     private static Match FindPrefix(string line)
     {
         var m = Prefix.Match(line);
@@ -27,7 +74,7 @@ public static class PassengerDocumentParser
     }
 
     public static HashSet<string> VisibleRows(string text) => Normalize(text).Split('\n')
-        .Where(line => !FindPrefix(line).Success)
+        .Where(line => !FindPrefix(line).Success && RecoverPartial(line, "", "") is null)
         .Select(line => RowStart.Match(line)).Where(m => m.Success)
         .Select(m => m.Groups["row"].Value).ToHashSet(StringComparer.Ordinal);
 
@@ -41,7 +88,7 @@ public static class PassengerDocumentParser
         {
             var line = lines[i];
             var match = FindPrefix(line);
-            if (!match.Success && RowStart.IsMatch(line))
+            if (!match.Success && RecoverPartial(line, row, destination) is null && RowStart.IsMatch(line))
             {
                 row = RowStart.Match(line).Groups["row"].Value;
                 var header = Header.Match(line);
@@ -52,7 +99,13 @@ public static class PassengerDocumentParser
                 (line.TrimEnd().EndsWith('/') || lines[i + 1].TrimStart().StartsWith('/')))
                 line += " " + lines[++i].Trim();
             match = FindPrefix(line);
-            if (!match.Success) continue;
+            if (!match.Success)
+            {
+                var partial = RecoverPartial(line, row, destination);
+                if (partial is not null && !documents.Any(d => d.Key == partial.Key && d.Destination == partial.Destination))
+                    documents.Add(partial);
+                continue;
+            }
             var number = Compact(match.Groups["number"].Value);
             if (number.Length < 4 || number.Length > 20) continue;
             var tail = line[(match.Index + match.Length)..].Trim();
@@ -84,7 +137,7 @@ public static class PassengerDocumentParser
                 DocumentType = type is "I" or "P" ? type : "",
                 IssuingCountry = Compact(match.Groups["issuer"].Value),
                 DocumentNumber = number,
-                Nationality = Compact(match.Groups["nat"].Value),
+                Nationality = IsCountry(Compact(match.Groups["nat"].Value)) ? Compact(match.Groups["nat"].Value) : "",
                 BirthDate = birth,
                 ExpirationDate = expiry,
                 Sex = sex,

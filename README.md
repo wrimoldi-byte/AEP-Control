@@ -1,3 +1,8 @@
+## v2.34.3 — Recuperación de nacionalidad de DOCS parcial
+
+- Si faltan barras OCR, recupera únicamente una nacionalidad reconocible inmediatamente antes de una fecha de nacimiento y después de un número documental plausible. No inventa números de documento; toda recuperación parcial queda en revisión manual y se excluye del Excel documental. Los campos dudosos no autorizan consultas concluyentes.
+- Diagnóstico ampliado con cantidad de caracteres, barras y líneas numéricas, sin texto identificatorio. Pruebas sintéticas para separadores perdidos. Pendiente prueba en Sabre real.
+
 ## v2.34.2 — OCR DOCS por zonas y líneas
 
 - Lectura local de pantalla completa, recorte izquierdo ampliado y bandas horizontales separadas cuando faltan documentos. Admite separadores OCR perdidos si la estructura sigue siendo inequívoca; no infiere tipo I de 1/L.

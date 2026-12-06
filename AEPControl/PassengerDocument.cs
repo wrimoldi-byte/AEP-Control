@@ -14,7 +14,11 @@ public sealed class PassengerDocument
     public string Surname { get; init; } = string.Empty;
     public string GivenNames { get; init; } = string.Empty;
 
-    public string Key => $"{DocumentType}|{IssuingCountry}|{DocumentNumber}|{Nationality}".ToUpperInvariant();
+    public string ReadingNote { get; init; } = "";
+    public bool HasRecognizedDocument => DocumentNumber.Length > 0 || Nationality.Length > 0;
+    public string Key => DocumentNumber.Length == 0
+        ? $"PARCIAL|{PassengerRow}|{Nationality}|{BirthDate:yyyyMMdd}|{Sex}|{Surname}|{GivenNames}".ToUpperInvariant()
+        : $"{DocumentType}|{IssuingCountry}|{DocumentNumber}|{Nationality}".ToUpperInvariant();
 
     public string DocumentTypeName => DocumentType switch
     {

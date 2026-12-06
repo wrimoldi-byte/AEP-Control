@@ -675,7 +675,17 @@ public sealed partial class BubbleMainForm : Form
                         foreach (var candidate in altDocs)
                         {
                             var existing = docs.FindIndex(d => d.Key == candidate.Key);
-                            if (existing < 0) docs.Add(candidate);
+                            if (existing < 0)
+                            {
+                                // A partial OCR and a complete OCR of the same anchored document
+                                // must not appear twice. Never merge merely by nationality.
+                                existing = docs.FindIndex(d => d.PassengerRow.Length > 0 && d.PassengerRow == candidate.PassengerRow &&
+                                    d.Nationality == candidate.Nationality && d.BirthDate != DateTime.MinValue &&
+                                    d.BirthDate == candidate.BirthDate && d.Sex == candidate.Sex &&
+                                    (d.DocumentNumber.Length == 0 || candidate.DocumentNumber.Length == 0));
+                                if (existing < 0) docs.Add(candidate);
+                                else if (docs[existing].DocumentNumber.Length == 0 && candidate.DocumentNumber.Length > 0) docs[existing] = candidate;
+                            }
                             else if (docs[existing].Destination.Length == 0 && candidate.Destination.Length > 0)
                                 docs[existing] = candidate;
                         }
@@ -692,7 +702,8 @@ public sealed partial class BubbleMainForm : Form
                         stripCount = PassengerDocumentParser.Parse(strips).Count;
                         MergeCandidate(strips);
                     }
-                    diagnostics.Add($"Pantalla {page + 1}: filas={rows.Count}, OCR completo={fullCount}, recorte={narrowCount}, líneas={stripCount}, documentos={docs.Count}");
+                    diagnostics.Add($"Pantalla {page + 1}: filas={rows.Count}, OCR completo={fullCount}, recorte={narrowCount}, líneas={stripCount}, documentos={docs.Count}, parciales={docs.Count(d => d.ReadingNote.Length > 0)}");
+                    diagnostics.Add($"OCR pantalla: {text.Length} caracteres, {text.Count(c => c == '/')} barras, {text.Split('\n').Count(l => l.Count(char.IsDigit) >= 8)} líneas con números; no incluye texto ni datos personales.");
                     if (lastRows is not null && !lastRows.Overlaps(rows))
                         warnings.Add("Capturas sin filas comunes: posible salto o error OCR. Revisar continuidad.");
                     visible.UnionWith(rows);
@@ -700,6 +711,14 @@ public sealed partial class BubbleMainForm : Form
                     foreach (var doc in docs)
                     {
                         if (doc.PassengerRow.Length > 0) recognized.Add(doc.PassengerRow);
+                        var same = unique.Values.FirstOrDefault(d => d.Key != doc.Key && d.PassengerRow.Length > 0 && d.PassengerRow == doc.PassengerRow &&
+                            d.Nationality == doc.Nationality && d.BirthDate != DateTime.MinValue && d.BirthDate == doc.BirthDate &&
+                            d.Sex == doc.Sex && (d.DocumentNumber.Length == 0 || doc.DocumentNumber.Length == 0));
+                        if (same is not null)
+                        {
+                            if (same.DocumentNumber.Length > 0 && doc.DocumentNumber.Length == 0) continue;
+                            if (same.DocumentNumber.Length == 0 && doc.DocumentNumber.Length > 0) unique.Remove(same.Key);
+                        }
                         if (!unique.TryGetValue(doc.Key, out var prior) ||
                             (prior.Destination.Length == 0 && doc.Destination.Length > 0) ||
                             (prior.Destination == doc.Destination && prior.BirthDate == DateTime.MinValue && doc.BirthDate != DateTime.MinValue))

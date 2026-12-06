@@ -23,7 +23,7 @@ public sealed class PassengerDocumentsForm : Form
     {
         _documents = documents.Where(d => d.DocumentNumber.Length > 0).ToList();
         _reviews.AddRange(documents.Select(d => new DocReview(d)));
-        Text = $"Leer DOCS · Control visa — {_documents.Count} documentos / {documents.Count} registros";
+        Text = $"Leer DOCS · Control visa — {_documents.Count} completos / {documents.Count(d => d.HasRecognizedDocument)} reconocidos / {documents.Count} registros";
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(1350, 680);
         MinimumSize = new Size(950, 450);
@@ -87,7 +87,8 @@ public sealed class PassengerDocumentsForm : Form
         {
             if (_onlyAlerts.Checked && r.Finding.Status == "Sin visa en principio") continue;
             var d = r.Document;
-            if (d.DocumentNumber.Length == 0) r.Finding = VisaFinding.Review("Fila visible, DOCS no reconocido: verificar manualmente.");
+            if (!d.HasRecognizedDocument) r.Finding = VisaFinding.Review("Fila visible, DOCS no reconocido: verificar manualmente.");
+            else if (d.ReadingNote.Length > 0 && r.Finding.Detail == "Pendiente de consulta y validación.") r.Finding = VisaFinding.Review(d.ReadingNote);
             var i = _grid.Rows.Add(r.Reviewed, d.PassengerRow, d.Surname, d.GivenNames, d.Nationality,
                 d.IssuingCountry, d.DocumentTypeName, d.Destination, d.ExpirationDateText, r.Finding.Status, r.Finding.Detail);
             var row = _grid.Rows[i]; row.Tag = r;
@@ -103,7 +104,7 @@ public sealed class PassengerDocumentsForm : Form
         if (settings.ProtectedKey.Length == 0 || !settings.FreeProjectConfirmed)
         { MessageBox.Show(this, "Primero configurá la clave de Gemini y un proyecto sin facturación en Configurar IA.", "Consulta visa"); return; }
         var date = _date.Value.Date;
-        var groups = _reviews.Where(r => r.Document.DocumentNumber.Length > 0).GroupBy(r => VisaProfile.FromDocument(r.Document, date)).ToList();
+        var groups = _reviews.Where(r => r.Document.HasRecognizedDocument).GroupBy(r => VisaProfile.FromDocument(r.Document, date)).ToList();
         if (MessageBox.Show(this, $"Consultar hasta {groups.Count} perfiles distintos para {date:d}? Google Search puede no estar disponible en el plan gratuito o generar cargos si el proyecto tiene facturación. Confirmá que tu proyecto no tiene facturación. No se envían datos identificatorios.", "Consulta migratoria", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
         using var cancel = new CancellationTokenSource();
         _cancel = cancel; _query.Enabled = false; _date.Enabled = false;
@@ -127,7 +128,9 @@ public sealed class PassengerDocumentsForm : Form
                 foreach (var r in group)
                 {
                     r.Reviewed = false;
-                    r.Finding = r.Document.ExpirationDate == DateTime.MinValue || r.Document.BirthDate == DateTime.MinValue
+                    r.Finding = r.Document.ReadingNote.Length > 0
+                        ? new VisaFinding("Revisar", r.Document.ReadingNote + " " + finding.Status + ": " + finding.Detail, finding.Sources, finding.CheckedAt)
+                        : r.Document.ExpirationDate == DateTime.MinValue || r.Document.BirthDate == DateTime.MinValue
                         ? new VisaFinding("Revisar", "Fecha de nacimiento o vencimiento dudosa. " + finding.Status + ": " + finding.Detail, finding.Sources, finding.CheckedAt)
                         : r.Document.ExpirationDate.Date < date
                         ? new VisaFinding("Revisar", "Documento vencido según OCR. " + finding.Status + ": " + finding.Detail, finding.Sources, finding.CheckedAt)

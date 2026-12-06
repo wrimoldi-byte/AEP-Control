@@ -194,6 +194,10 @@ internal static class Program
         var relaxed = PassengerDocumentParser.Parse("18 PRUEBA ANA LIM YM\nP PE TEST9876 PE 25 APR 1973 M 19 APR 2032 PRUEBA/ANA\n19 PRUEBA LUIS SCL Y-G\n1/CL/TEST9877/CL/10JAN1961/M/22NOV2029/PRUEBA/LUIS");
         Check(relaxed.Count == 2 && relaxed[0].Nationality == "PE" && relaxed[0].Destination == "LIM" && relaxed[0].BirthDate.Year == 1973, "DOCS OCR tolerates missing separators and compact class");
         Check(relaxed[1].DocumentType == "" && relaxed[1].Nationality == "CL", "DOCS uncertain type is not guessed");
+        var broken = PassengerDocumentParser.Parse("1 PRUEBA ANA LIM Y-O 4A\nIPE/1234567/PE/25APR1973/M/19APR2032/PRUEBA/ANA\n2 EJEMPLO LUIS LIM Y-G 6C\nPIPER12345678/CO25APR1973/M/19APR2032/EJEMPLO/LUIS\n3 EJEMPLO EVA LIM Y-O 4B\nPPE/1234567/ZZ/25APR1973/F/19APR2032/EJEMPLO/EVA");
+        Check(broken.Count == 2 && broken[0].Nationality == "PE" && broken[1].Nationality == "CO" &&
+            broken.All(d => d.DocumentNumber == "" && d.HasRecognizedDocument && d.ReadingNote.Length > 0),
+            "Partial DOCS recovers country before date without inventing missing number; unknown code rejected");
         var profile = VisaProfile.FromDocument(docs[0], new DateTime(2026, 12, 6));
         var prompt = VisaLookupClient.BuildPrompt(profile, new DateTime(2026, 12, 6));
         Check(profile.Nationality == "USA" && profile.Issuer == "ARG" && !prompt.Contains("TEST0001") && !prompt.Contains("EJEMPLO"), "Visa request excludes identifying DOCS data");
