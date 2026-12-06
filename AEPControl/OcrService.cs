@@ -296,6 +296,18 @@ public static class OcrService
         return string.Join("\n", lines);
     }
 
+    // Tesseract uses a different recognizer. Preserve the full horizontal
+    // layout for destination and row association; try a second left crop only
+    // for recovery. The image and OCR text stay in memory on this computer.
+    public static string ReadDocsTesseract(Bitmap bitmap, TesseractDocsReader reader, bool narrow)
+    {
+        using var crop = bitmap.Clone(new Rectangle(0, 0,
+            narrow ? Math.Max(1, (int)(bitmap.Width * 0.72)) : bitmap.Width,
+            bitmap.Height), PixelFormat.Format24bppRgb);
+        using var enhanced = Enhance(crop, 3, 1.35f, false);
+        return reader.Read(enhanced);
+    }
+
     private static IEnumerable<(string Language, OcrEngine Engine)> CreateEngines()
     {
         var created = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

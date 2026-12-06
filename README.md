@@ -1,3 +1,9 @@
+## v2.35.0 — Tesseract OCR local experimental para DOCS
+
+- Tesseract se prueba primero a escala 3x, con recorte alternativo y Windows OCR de respaldo. No envía capturas ni textos DOCS fuera del equipo. El diagnóstico diferencia motores.
+- Distribución ZIP: extraer **todos** los archivos juntos, incluidos `x64`, `tessdata` y DLL de runtime. No copiar solamente el EXE. La compilación valida el ejecutable publicado con una captura sintética. Las capturas reales no se guardan ni se suben al repositorio.
+- No garantiza lectura completa: usar prueba de una pantalla, revisar discrepancias, validar documentos y Timatic. Si falla Tesseract, Windows OCR permanece disponible.
+
 ## v2.34.3 — Recuperación de nacionalidad de DOCS parcial
 
 - Si faltan barras OCR, recupera únicamente una nacionalidad reconocible inmediatamente antes de una fecha de nacimiento y después de un número documental plausible. No inventa números de documento; toda recuperación parcial queda en revisión manual y se excluye del Excel documental. Los campos dudosos no autorizan consultas concluyentes.

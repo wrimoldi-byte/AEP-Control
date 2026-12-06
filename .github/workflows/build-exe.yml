@@ -19,8 +19,11 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Publish
         run: dotnet publish AEPControl/AEPControl.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+      - name: Package and test Tesseract OCR
+        shell: pwsh
+        run: ./.github/package-tesseract.ps1
       - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
           name: AEPControl-win-x64
-          path: publish/AEPControl.exe
+          path: publish/

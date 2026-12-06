@@ -632,6 +632,10 @@ public sealed partial class BubbleMainForm : Form
         var cursor = Cursor.Position;
         using var cancel = new CancellationTokenSource();
         var token = cancel.Token;
+        TesseractDocsReader? tesseract = null;
+        try { tesseract = new TesseractDocsReader(); }
+        catch (Exception ex) { warnings.Add("Tesseract no disponible: " + ex.GetType().Name + ". Descomprimí toda la carpeta; se usará Windows OCR."); }
+        using var tess = tesseract;
         Hide();
         try
         {
@@ -663,10 +667,17 @@ public sealed partial class BubbleMainForm : Form
                     }
                     if (previous is not null) moved = true;
                     unchanged = 0;
-                    var text = await OcrService.ReadCdcRowsAsync(frame);
+                    string text = "";
+                    int tessCount = 0, tessNarrowCount = 0, fullCount = 0, narrowCount = 0, stripCount = 0;
+                    if (tess is not null)
+                    {
+                        try { text = await Task.Run(() => OcrService.ReadDocsTesseract(frame, tess, false), token); }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        { warnings.Add("Tesseract falló: " + ex.GetType().Name + ". Se intentará Windows OCR."); }
+                    }
                     var docs = PassengerDocumentParser.Parse(text);
                     var rows = PassengerDocumentParser.VisibleRows(text);
-                    int fullCount = docs.Count, narrowCount = 0, stripCount = 0;
+                    tessCount = docs.Count;
                     void MergeCandidate(string alternative)
                     {
                         var altDocs = PassengerDocumentParser.Parse(alternative);
@@ -690,6 +701,24 @@ public sealed partial class BubbleMainForm : Form
                                 docs[existing] = candidate;
                         }
                     }
+                    if (tess is not null && (docs.Count < rows.Count || docs.Count == 0 || rows.Count < 3))
+                    {
+                        try
+                        {
+                            var t = await Task.Run(() => OcrService.ReadDocsTesseract(frame, tess, true), token);
+                            tessNarrowCount = PassengerDocumentParser.Parse(t).Count;
+                            MergeCandidate(t);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        { warnings.Add("Recorte Tesseract falló: " + ex.GetType().Name); }
+                    }
+                    if (docs.Count < rows.Count || docs.Count == 0 || docs.Any(d => d.Destination.Length == 0) || rows.Count < 3)
+                    {
+                        var win = await OcrService.ReadCdcRowsAsync(frame);
+                        fullCount = PassengerDocumentParser.Parse(win).Count;
+                        MergeCandidate(win);
+                        if (text.Length == 0) text = win;
+                    }
                     if (docs.Count < rows.Count || docs.Count == 0 || docs.Any(d => d.Destination.Length == 0))
                     {
                         var narrow = await OcrService.ReadDocsNarrowRowsAsync(frame);
@@ -702,7 +731,7 @@ public sealed partial class BubbleMainForm : Form
                         stripCount = PassengerDocumentParser.Parse(strips).Count;
                         MergeCandidate(strips);
                     }
-                    diagnostics.Add($"Pantalla {page + 1}: filas={rows.Count}, OCR completo={fullCount}, recorte={narrowCount}, líneas={stripCount}, documentos={docs.Count}, parciales={docs.Count(d => d.ReadingNote.Length > 0)}");
+                    diagnostics.Add($"Pantalla {page + 1}: filas={rows.Count}, Tesseract={tessCount}, Tesseract recorte={tessNarrowCount}, Windows={fullCount}, recorte={narrowCount}, líneas={stripCount}, documentos={docs.Count}, parciales={docs.Count(d => d.ReadingNote.Length > 0)}");
                     diagnostics.Add($"OCR pantalla: {text.Length} caracteres, {text.Count(c => c == '/')} barras, {text.Split('\n').Count(l => l.Count(char.IsDigit) >= 8)} líneas con números; no incluye texto ni datos personales.");
                     if (lastRows is not null && !lastRows.Overlaps(rows))
                         warnings.Add("Capturas sin filas comunes: posible salto o error OCR. Revisar continuidad.");
