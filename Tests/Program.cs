@@ -264,6 +264,14 @@ internal static class Program
     {
         var geminiDocs = GeminiDocsPilot.Parse("[{\"fila\":1,\"nacionalidad\":\"PE\",\"emisor\":\"AR\",\"tipo\":\"I\",\"destino\":\"LIM\"},{\"fila\":2,\"nacionalidad\":\"CO\",\"emisor\":\"CO\",\"tipo\":\"V\",\"destino\":\"LIM\"}]");
         Check(geminiDocs.Count == 2 && geminiDocs[0].Nacionalidad == "PE" && geminiDocs[0].Emisor == "AR" && geminiDocs[1].Tipo == "", "Gemini DOCS pilot keeps fields separate and does not guess type");
+        var glyphText = "I/AR/12345678/PE/21JAN1990/M/01JAN2030/FAKE/TEST";
+        var glyphs = glyphText.Select((c,i) => new TesseractDocsReader.Glyph(c,new Rectangle(i*8,0,7,12))).ToList();
+        var located = GeminiDocsCapture.LocateFields(glyphs);
+        Check(located is not null && located.Type.Left == 0 && located.Issuer.Left == 16 &&
+            located.Nationality.Left == glyphText.IndexOf("PE",StringComparison.Ordinal)*8 &&
+            located.Issuer.Right < glyphText.IndexOf("12345678",StringComparison.Ordinal)*8,
+            "Gemini DOCS crops only the type, issuer and nationality glyphs, not document number");
+        Check(GeminiDocsCapture.LocateFields(glyphs.Take(12).ToList()) is null,"Gemini DOCS rejects truncated documentary prefix");
         TestDocsVisa();
         TestStitching();
         TestCdcBkupReader();

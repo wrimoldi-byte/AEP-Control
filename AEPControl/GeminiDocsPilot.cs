@@ -71,7 +71,7 @@ public static class GeminiDocsPilot
         return result.OrderBy(r => r.Fila).ToList();
     }
 
-    public static async Task<List<Row>> ReadAsync(Bitmap image, VisionSettings settings, CancellationToken token)
+    public static async Task<List<Row>> ReadAsync(Bitmap image, VisionSettings settings, CancellationToken token, string? customPrompt = null)
     {
         using var ms = new MemoryStream();
         image.Save(ms, ImageFormat.Png);
@@ -83,7 +83,7 @@ public static class GeminiDocsPilot
         };
         var payload = new {
             contents = new[] { new { role = "user", parts = new object[] {
-                new { text = Prompt }, new { inlineData = new { mimeType = "image/png", data = Convert.ToBase64String(ms.ToArray()) } }
+                new { text = customPrompt ?? Prompt }, new { inlineData = new { mimeType = "image/png", data = Convert.ToBase64String(ms.ToArray()) } }
             } } },
             generationConfig = new { temperature = 0, maxOutputTokens = 4096, responseMimeType = "application/json",
                 responseSchema = new { type = "ARRAY", items = new { type = "OBJECT", properties = fields, required = fields.Keys.ToArray() } } }

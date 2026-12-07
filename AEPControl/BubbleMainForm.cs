@@ -78,7 +78,7 @@ public sealed partial class BubbleMainForm : Form
         reset.Click += (_, _) => ResetFlow();
 
         var readDocuments = new Button { Text = "Leer documentación de PAX", AutoSize = true, Padding = new Padding(10, 7, 10, 7) };
-        readDocuments.Click += async (_, _) => await ReadPassengerDocumentsAsync();
+        readDocuments.Click += async (_, _) => { if (UseVision) await CaptureGeminiDocsAsync(); else await ReadPassengerDocumentsAsync(); };
         readDocuments.MouseUp += async (_, e) => { if (e.Button == MouseButtons.Right) await TestGeminiDocsAsync(); };
         readDocuments.Text += " (clic derecho: prueba Gemini)";
 

@@ -28,6 +28,32 @@ public sealed class TesseractDocsReader : IDisposable
         return page.GetText() ?? "";
     }
 
+    public sealed record Glyph(char Value, Rectangle Bounds);
+
+    // Only local OCR. The original image and full OCR text never leave the PC.
+    public List<Glyph> ReadGlyphs(Bitmap bitmap)
+    {
+        using var stream = new MemoryStream();
+        bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+        using var pix = Pix.LoadFromMemory(stream.ToArray());
+        using var page = _engine.Process(pix, PageSegMode.SingleLine);
+        using var iterator = page.GetIterator();
+        iterator.Begin();
+        var result = new List<Glyph>();
+        do
+        {
+            var s = iterator.GetText(PageIteratorLevel.Symbol);
+            if (string.IsNullOrWhiteSpace(s)) continue;
+            if (s.Length != 1 || !iterator.TryGetBoundingBox(PageIteratorLevel.Symbol, out var rect))
+                return new List<Glyph>();
+            var bounds = Rectangle.FromLTRB(rect.X1, rect.Y1, rect.X2, rect.Y2);
+            if (bounds.Width <= 0 || bounds.Height <= 0 || !new Rectangle(0, 0, bitmap.Width, bitmap.Height).Contains(bounds))
+                return new List<Glyph>();
+            result.Add(new Glyph(char.ToUpperInvariant(s[0]), bounds));
+        } while (iterator.Next(PageIteratorLevel.Symbol));
+        return result;
+    }
+
     public static bool SmokeTest()
     {
         using var reader = new TesseractDocsReader();
