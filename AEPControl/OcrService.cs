@@ -356,7 +356,7 @@ public static class OcrService
         return bands;
     }
 
-    private static Bitmap EnhanceDocsBand(Bitmap source)
+    private static Bitmap EnhanceDocsBand(Bitmap source, int factor = 3, bool stretch = true)
     {
         var hist = new int[256];
         int n = 0;
@@ -371,9 +371,9 @@ public static class OcrService
         while (low < 254 && count + hist[low] < Math.Max(1, n / 100)) count += hist[low++];
         count = 0;
         while (high > 1 && count + hist[high] < Math.Max(1, n / 100)) count += hist[high--];
-        float scale = high - low >= 35 ? 255f / (high - low) : 1f;
+        float scale = stretch && high - low >= 35 ? 255f / (high - low) : 1f;
         float offset = scale == 1f ? 0f : -low / 255f * scale;
-        const int factor = 3, pad = 15;
+        const int pad = 15;
         var target = new Bitmap(source.Width * factor + pad * 2, source.Height * factor + pad * 2, PixelFormat.Format24bppRgb);
         using var g = Graphics.FromImage(target);
         g.Clear(Color.White);
@@ -392,7 +392,7 @@ public static class OcrService
         return target;
     }
 
-    public static List<string> ReadDocsTesseractBands(Bitmap bitmap, TesseractDocsReader reader, CancellationToken token)
+    public static List<string> ReadDocsTesseractBands(Bitmap bitmap, TesseractDocsReader reader, CancellationToken token, string destination)
     {
         var texts = new List<string>();
         foreach (var band in FindDocsRowBands(bitmap))
@@ -400,7 +400,18 @@ public static class OcrService
             token.ThrowIfCancellationRequested();
             using var crop = bitmap.Clone(band, PixelFormat.Format24bppRgb);
             using var enhanced = EnhanceDocsBand(crop);
-            texts.Add(reader.Read(enhanced, Tesseract.PageSegMode.SingleBlock));
+            var first = reader.Read(enhanced, Tesseract.PageSegMode.SingleBlock);
+            if (PassengerDocumentParser.NeedsBandRetry(first, destination))
+            {
+                token.ThrowIfCancellationRequested();
+                using var larger = EnhanceDocsBand(crop, 4, false);
+                var retryA = reader.Read(larger, Tesseract.PageSegMode.SingleBlock);
+                token.ThrowIfCancellationRequested();
+                using var largest = EnhanceDocsBand(crop, 5, true);
+                var retryB = reader.Read(largest, Tesseract.PageSegMode.SingleBlock);
+                first = PassengerDocumentParser.SelectBandRetry(first, retryA, retryB, destination);
+            }
+            texts.Add(first);
         }
         return texts;
     }

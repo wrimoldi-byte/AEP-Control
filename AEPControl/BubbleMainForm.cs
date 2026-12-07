@@ -684,7 +684,7 @@ public sealed partial class BubbleMainForm : Form
                     if (previous is not null) moved = true;
                     unchanged = 0;
                     List<string> bandTexts;
-                    try { bandTexts = await Task.Run(() => OcrService.ReadDocsTesseractBands(frame, tess!, token), token); }
+                    try { bandTexts = await Task.Run(() => OcrService.ReadDocsTesseractBands(frame, tess!, token, flightDestination), token); }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     { warnings.Add("Tesseract falló: " + ex.GetType().Name + ". Lectura detenida."); break; }
                     if (bandTexts.Count == 0)

@@ -326,6 +326,67 @@ public static class PassengerDocumentParser
         return new StrictPage(docs, rows, rejected, unanchored);
     }
 
+    // OCR retry may improve a physical block, but must not add alternative
+    // versions of the same passenger or silently erase a destination conflict.
+    public static bool NeedsBandRetry(string text, string destination)
+    {
+        var p = ParseFocusedPage(text, destination);
+        return p.Rows.Count != 1 || p.Documents.Count == 0 ||
+            p.Documents.Any(d => d.DocumentType.Length == 0 || d.ReadingNote.Length > 0);
+    }
+
+    private static string BandEvidence(PassengerDocument d) =>
+        $"{d.PassengerRow}|{d.IssuingCountry}|{d.DocumentNumber}|{d.Nationality}|{d.BirthDate:yyyyMMdd}|{d.Sex}";
+
+    private static int BandQuality(StrictPage page) => page.Documents.Sum(d =>
+        (d.PassengerRow.Length > 0 ? 8 : 0) + (d.DocumentType.Length > 0 ? 4 : 0) +
+        (d.ReadingNote.Length == 0 ? 4 : 0) + (d.ExpirationDate != DateTime.MinValue ? 1 : 0));
+
+    public static string SelectBandRetry(string original, string retryA, string retryB, string destination)
+    {
+        var first = ParseFocusedPage(original, destination);
+        var a = ParseFocusedPage(retryA, destination);
+        var b = ParseFocusedPage(retryB, destination);
+        bool SameEvidence(StrictPage x, StrictPage y) =>
+            x.Rows.Count == 1 && y.Rows.SetEquals(x.Rows) &&
+            x.Documents.Count > 0 && x.Documents.Count == y.Documents.Count &&
+            x.Documents.Select(BandEvidence).OrderBy(k => k).SequenceEqual(y.Documents.Select(BandEvidence).OrderBy(k => k));
+        bool Compatible(StrictPage x, StrictPage y)
+        {
+            if (!SameEvidence(x, y)) return false;
+            foreach (var d in x.Documents)
+            {
+                var other = y.Documents.FirstOrDefault(o => BandEvidence(o) == BandEvidence(d));
+                if (other is null) return false;
+                if (d.DocumentType.Length > 0 && other.DocumentType.Length > 0 && d.DocumentType != other.DocumentType) return false;
+                if (d.Destination != other.Destination || d.Surname != other.Surname) return false;
+                if (d.ExpirationDate != DateTime.MinValue && other.ExpirationDate != DateTime.MinValue &&
+                    d.ExpirationDate != other.ExpirationDate) return false;
+            }
+            return true;
+        }
+
+        // If the first read contains a document, the retries may replace it
+        // only when all three agree on its identity, row and nationality.
+        if (first.Documents.Count > 0)
+        {
+            if (!Compatible(first, a) || !Compatible(first, b) || !Compatible(a, b)) return original;
+            // A new type needs agreement between the two retries.
+            if (!a.Documents.Select(d => BandEvidence(d) + "|" + d.DocumentType).OrderBy(k => k)
+                .SequenceEqual(b.Documents.Select(d => BandEvidence(d) + "|" + d.DocumentType).OrderBy(k => k))) return original;
+            var qa = BandQuality(a);
+            var qb = BandQuality(b);
+            return Math.Max(qa, qb) > BandQuality(first) ? (qa >= qb ? retryA : retryB) : original;
+        }
+        // Recover a previously missed block only if both retries agree,
+        // including the actual document type. Do not invent a row.
+        if (first.Rows.Count != 1 || !a.Rows.SetEquals(first.Rows) || !Compatible(a, b) ||
+            a.Documents.Any(d => d.PassengerRow.Length == 0) ||
+            !a.Documents.Select(d => BandEvidence(d) + "|" + d.DocumentType).OrderBy(k => k)
+                .SequenceEqual(b.Documents.Select(d => BandEvidence(d) + "|" + d.DocumentType).OrderBy(k => k))) return original;
+        return BandQuality(a) >= BandQuality(b) ? retryA : retryB;
+    }
+
     public static string StrictIdentity(PassengerDocument d) =>
         $"{d.DocumentType}|{d.IssuingCountry}|{d.DocumentNumber}".ToUpperInvariant();
 

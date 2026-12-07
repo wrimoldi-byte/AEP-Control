@@ -235,6 +235,15 @@ internal static class Program
             }
             Check(OcrService.FindDocsRowBands(sample).Count == 3, "Physical Sabre horizontal separators isolate rows");
         }
+        var unclearType = "1 EJEMPLO ANA\nV/PE/TEST9876/PE/25APR1973/M/19APR2032/EJEMPLO/ANA";
+        var clearType = "1 EJEMPLO ANA\nI/PE/TEST9876/PE/25APR1973/M/19APR2032/EJEMPLO/ANA";
+        var differentType = clearType.Replace("I/PE/", "P/PE/");
+        var differentCountry = clearType.Replace("/PE/25APR", "/CO/25APR");
+        Check(PassengerDocumentParser.SelectBandRetry(unclearType, clearType, clearType, "LIM") == clearType, "Band retry recovers agreed explicit document type");
+        Check(PassengerDocumentParser.SelectBandRetry(unclearType, clearType, differentType, "LIM") == unclearType, "Band retry never guesses conflicting document type");
+        Check(PassengerDocumentParser.SelectBandRetry(unclearType, clearType, differentCountry, "LIM") == unclearType, "Band retry rejects conflicting nationality");
+        Check(PassengerDocumentParser.SelectBandRetry("1 EJEMPLO ANA", clearType, clearType, "LIM") == clearType, "Band retry recovers missing DOCS only by agreement");
+        Check(PassengerDocumentParser.SelectBandRetry("2 EJEMPLO ANA", clearType, clearType, "LIM") == "2 EJEMPLO ANA", "Band retry does not transfer another row");
         var profile = VisaProfile.FromDocument(docs[0], new DateTime(2026, 12, 6));
         var prompt = VisaLookupClient.BuildPrompt(profile, new DateTime(2026, 12, 6));
         Check(profile.Nationality == "USA" && profile.Issuer == "ARG" && !prompt.Contains("TEST0001") && !prompt.Contains("EJEMPLO"), "Visa request excludes identifying DOCS data");

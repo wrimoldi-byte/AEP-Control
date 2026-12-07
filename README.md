@@ -1,3 +1,7 @@
+## v2.35.4 — Reintento de bloques dudosos
+
+- Conserva los bloques físicos. Relee a 4x y 5x los bloques con DOCS incompletos o tipo ilegible. Solo sustituye una lectura si las variantes concuerdan en los datos del documento, fila, nacionalidad y tipo recuperado. No suma resultados ni deduce el tipo documental por nacionalidad. Si no hay acuerdo conserva el estado de revisión. La precisión en Sabre y el rendimiento aún deben verificarse.
+
 ## v2.35.3 — OCR DOCS por bloques físicos
 
 - Detecta separadores horizontales de Sabre, amplía cada bloque por separado y aplica contraste según el histograma. Los bloques no comparten su encabezado; números de fila duplicados en una misma pantalla o fuera de secuencia quedan sin asociación. No mezcla OCR de otros motores.
