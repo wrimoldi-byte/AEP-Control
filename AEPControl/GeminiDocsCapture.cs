@@ -9,93 +9,153 @@ namespace AEPControl;
 public static class GeminiDocsCapture
 {
     public sealed record Fields(Rectangle Type, Rectangle Issuer, Rectangle Nationality);
-    public sealed record Candidate(int Row, Bitmap? Type, Bitmap? Issuer, Bitmap? Nationality) : IDisposable
+    public sealed record Candidate(int Row, Bitmap? Type, Bitmap? Issuer, Bitmap? Nationality, string Fingerprint = "") : IDisposable
     {
         public bool HasCrops => Type is not null && Issuer is not null && Nationality is not null;
         public void Dispose() { Type?.Dispose(); Issuer?.Dispose(); Nationality?.Dispose(); }
     }
-    private static readonly Regex Prefix = new(
-        @"^(?<type>[IPVL1]{1,3})/?(?<issuer>[A-Z0-9]{2,3})/(?<number>[A-Z0-9]{4,20})/(?<nat>[A-Z]{2,3})/\d{2}[A-Z]{3}\d{2,4}/",
-        RegexOptions.Compiled);
-
-    public static Fields? LocateFields(IReadOnlyList<TesseractDocsReader.Glyph> glyphs)
+    private static bool Ink(Bitmap b, int x, int y)
     {
-        var text = new string(glyphs.Select(g => g.Value).ToArray());
-        var m = Prefix.Match(text);
-        if (!m.Success) return null;
-        Rectangle Area(string name)
+        var c = b.GetPixel(x,y);
+        return (c.R*299 + c.G*587 + c.B*114)/1000 < 160;
+    }
+
+    // Recognize ONLY the repeated diagonal separator shape, not text.
+    // Do not use fixed character positions: document number length varies.
+    public static Fields? LocateVisualFields(Bitmap line)
+    {
+        if (line.Width < 120 || line.Height < 7 || line.Height > 50) return null;
+        int limit = Math.Min(line.Width-3, Math.Max(130,line.Width/2));
+        var xs = new List<int>();
+        for (int x=3; x<limit; x++)
         {
-            var group = m.Groups[name];
-            var subset = glyphs.Skip(group.Index).Take(group.Length).ToList();
-            return subset.Select(g => g.Bounds).Aggregate(Rectangle.Union);
+            int n=0;
+            for(int y=0;y<line.Height;y++) if(Ink(line,x,y)) n++;
+            if(n>0 && n<line.Height-1) xs.Add(x);
         }
-        var type = Area("type"); var issuer = Area("issuer"); var nat = Area("nat");
-        var number = Area("number");
-        // All fields must be geometrically ordered and separated from the
-        // document number. Reject overlapping or suspiciously wide glyphs.
-        if (type.Right > issuer.Left || issuer.Right > number.Left || number.Right > nat.Left) return null;
-        if (new[] { type, issuer, nat }.Any(r => r.Width <= 0 || r.Height <= 0 || r.Width > r.Height * 5)) return null;
-        for (int i = 1; i < glyphs.Count; i++)
-            if (glyphs[i].Bounds.Left < glyphs[i - 1].Bounds.Left) return null;
-        return new Fields(type, issuer, nat);
+        if(xs.Count==0 || xs[0]<5) return null;
+        int left=xs[0];
+        int top=line.Height,bottom=-1;
+        for(int x=left;x<Math.Min(limit,left+60);x++)
+            for(int y=0;y<line.Height;y++) if(Ink(line,x,y)) { top=Math.Min(top,y);bottom=Math.Max(bottom,y); }
+        int h=bottom-top+1;
+        if(h<7 || h>30 || top==0 || bottom==line.Height-1) return null;
+        // A slash is a thin, descending-to-the-left stroke. Capture its
+        // native raster from the first separator and match it exactly.
+        var plausible=new List<(int X,int W,bool[] Mask)>();
+        for(int x=left+1;x<=Math.Min(limit-5,left+h+2);x++)
+            for(int w=2;w<=Math.Max(3,(int)Math.Ceiling(h*.5));w++)
+            {
+                if(x+w>=limit) continue;
+                var mask=new bool[h*w];
+                int first=-1,last=-1,prev=w,valid=0;
+                bool ok=true;
+                for(int y=0;y<h;y++)
+                {
+                    int count=0,sum=0;
+                    for(int j=0;j<w;j++) if(mask[y*w+j]=Ink(line,x+j,top+y)) {count++;sum+=j;}
+                    if(count==0) continue;
+                    if(count>Math.Max(1,w/2)) {ok=false;break;}
+                    int center=sum/count;
+                    if(center>prev || (valid>0 && prev-center>1)) {ok=false;break;}
+                    if(first<0) first=center;
+                    prev=last=center;valid++;
+                }
+                if(ok && valid>=h-1 && first==w-1 && last==0)
+                    plausible.Add((x,w,mask));
+            }
+        var matches=new List<Fields>();
+        foreach(var t in plausible)
+        {
+            var bars=new List<int>{t.X};
+            for(int x=t.X+t.W;x<limit-t.W;x++)
+            {
+                int diff=0;
+                for(int y=0;y<h && diff<=1;y++)
+                    for(int j=0;j<t.W;j++) if(Ink(line,x+j,top+y)!=t.Mask[y*t.W+j]) diff++;
+                if(diff==0) {bars.Add(x);x+=t.W-1;}
+            }
+            if(bars.Count<4) continue;
+            int a=bars[0],b=bars[1],c=bars[2],d=bars[3];
+            // Plausible widths for 1 type, 2/3 issuer and nationality,
+            // and a variable-length document identifier (never copied).
+            if(a-left>h || b-a<h*1.1 || b-a>h*3.4 ||
+                c-b<h*2.4 || c-b>h*17 || d-c<h*1.1 || d-c>h*3.4) continue;
+            if(b-a-t.W<3 || d-c-t.W<3) continue;
+            var fields=new Fields(new Rectangle(left,top,a-left,h),
+                new Rectangle(a+t.W,top,b-a-t.W,h),
+                new Rectangle(c+t.W,top,d-c-t.W,h));
+            if(!matches.Contains(fields)) matches.Add(fields);
+        }
+        return matches.Count==1 ? matches[0] : null;
     }
 
     private static Bitmap Enlarge(Bitmap source)
     {
-        var result = new Bitmap(source.Width * 4 + 24, source.Height * 4 + 24, PixelFormat.Format24bppRgb);
-        using var g = Graphics.FromImage(result);
+        var result = new Bitmap(source.Width*4+8,source.Height*4+8,PixelFormat.Format24bppRgb);
+        using var g=Graphics.FromImage(result);
         g.Clear(Color.White);
-        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-        g.DrawImage(source, new Rectangle(12,12,source.Width*4,source.Height*4));
+        g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode=System.Drawing.Drawing2D.PixelOffsetMode.Half;
+        g.DrawImage(source,new Rectangle(4,4,source.Width*4,source.Height*4));
         return result;
     }
 
-    public static List<Candidate> ReadPage(Bitmap frame, TesseractDocsReader reader, CancellationToken token)
+    private static string Fingerprint(Bitmap band,Rectangle header)
     {
-        var result = new List<Candidate>();
+        // A local, ephemeral visual fingerprint; never included in the
+        // outgoing image or request. No OCR or name decoding.
+        int width=Math.Min(header.Width,320);
+        var bytes=new byte[width*header.Height];
+        for(int y=0;y<header.Height;y++)
+            for(int x=0;x<width;x++)
+                bytes[y*width+x]=(byte)(Ink(band,x,header.Top+y)?1:0);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+    }
+
+    public static int Overlap(IReadOnlyList<string> previous,IReadOnlyList<string> next)
+    {
+        if(previous.Count==0 || next.Count==0 ||
+            next.Distinct().Count()!=next.Count || previous.Distinct().Count()!=previous.Count) return 0;
+        int found=0;
+        for(int n=1;n<=Math.Min(previous.Count,next.Count);n++)
+            if(previous.Skip(previous.Count-n).SequenceEqual(next.Take(n)))
+            { if(found!=0) return 0; found=n; }
+        return found;
+    }
+
+    public static List<Candidate> ReadPage(Bitmap frame,CancellationToken token)
+    {
+        var result=new List<Candidate>();
         try
         {
-            foreach (var rect in OcrService.FindDocsRowBands(frame))
+            foreach(var rect in OcrService.FindDocsRowBands(frame))
             {
                 token.ThrowIfCancellationRequested();
-                using var band = frame.Clone(rect, PixelFormat.Format24bppRgb);
-                var lines = OcrService.FindDocsTextLines(band);
-                if (lines.Count == 0) continue;
-                using var h = band.Clone(lines[0], PixelFormat.Format24bppRgb);
-                using var largeHeader = Enlarge(h);
-                var header = reader.Read(largeHeader, Tesseract.PageSegMode.SingleLine);
-                var m = Regex.Match(header, @"^\s*(\d{1,3})\s+[A-Z]", RegexOptions.IgnoreCase);
-                if (!m.Success || !int.TryParse(m.Groups[1].Value, out int row) || row < 1)
-                    throw new FormatException("Una fila no tiene Nbr legible. No se envía esa pantalla. Ajustá la selección.");
-                // Only one documentary line is allowed. Multiple lines are
-                // ambiguous and stay empty for manual verification.
-                Candidate? found = null;
-                try
+                using var band=frame.Clone(rect,PixelFormat.Format24bppRgb);
+                var lines=OcrService.FindDocsTextLines(band);
+                if(lines.Count==0) throw new FormatException("Bloque sin encabezado visible; ajustá el recorte.");
+                string fingerprint=Fingerprint(band,lines[0]);
+                Candidate? found=null;
+                if(lines.Count==2)
                 {
-                    foreach (var line in lines.Skip(1))
+                    using var line=band.Clone(lines[1],PixelFormat.Format24bppRgb);
+                    var fields=LocateVisualFields(line);
+                    if(fields is not null)
                     {
-                        token.ThrowIfCancellationRequested();
-                        using var crop = band.Clone(line, PixelFormat.Format24bppRgb);
-                        using var large = Enlarge(crop);
-                        var glyphs = reader.ReadGlyphs(large);
-                        var fields = LocateFields(glyphs);
-                        if (fields is null) continue;
-                        if (found is not null) { found.Dispose(); found = null; break; }
-                        found = new Candidate(row, large.Clone(fields.Type, PixelFormat.Format24bppRgb),
-                            large.Clone(fields.Issuer, PixelFormat.Format24bppRgb), large.Clone(fields.Nationality, PixelFormat.Format24bppRgb));
+                        using var type=line.Clone(fields.Type,PixelFormat.Format24bppRgb);
+                        using var issuer=line.Clone(fields.Issuer,PixelFormat.Format24bppRgb);
+                        using var nat=line.Clone(fields.Nationality,PixelFormat.Format24bppRgb);
+                        found=new Candidate(result.Count+1,Enlarge(type),Enlarge(issuer),Enlarge(nat),fingerprint);
                     }
-                    result.Add(found ?? new Candidate(row, null, null, null));
-                    found = null;
                 }
-                finally { found?.Dispose(); }
+                result.Add(found??new Candidate(result.Count+1,null,null,null,fingerprint));
             }
-            if (result.Count == 0 || result.Select(r => r.Row).Distinct().Count() != result.Count ||
-                !result.Select(r => r.Row).SequenceEqual(result.Select(r => r.Row).OrderBy(n => n)) ||
-                result.Last().Row - result.First().Row + 1 != result.Count)
-                throw new FormatException("Filas sin continuidad o duplicadas. Ajustá el recorte antes de continuar.");
+            if(result.Count==0 || result.Select(r=>r.Fingerprint).Distinct().Count()!=result.Count)
+                throw new FormatException("No se encontraron bloques únicos; ajustá la selección.");
             return result;
         }
-        catch { foreach (var r in result) r.Dispose(); throw; }
+        catch {foreach(var r in result)r.Dispose();throw;}
     }
 
     public const string CroppedPrompt = """
@@ -143,23 +203,24 @@ public sealed partial class BubbleMainForm
     {
         if (_visionBusy) return;
         if (MessageBox.Show(this,
-            "Modo experimental: captura local y envío únicamente de recortes de códigos. No se enviarán pantallas completas. Revisá todos los recortes antes de autorizar su envío. Usalo solo si tu empresa autorizó este procesamiento. ¿Continuar?",
+            "Modo experimental: captura local y envío únicamente de recortes de códigos. No se enviarán pantallas completas. Sin Tesseract: separadores visuales. Revisá todos los recortes antes de autorizar su envío. Usalo solo si tu empresa autorizó este procesamiento. ¿Continuar?",
             "Gemini DOCS", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         string destination;
-        int expected;
-        using (var dialog = new Form { Text = "Destino y cantidad del vuelo", Width = 480, Height = 235, StartPosition = FormStartPosition.CenterParent })
+        int expected, firstRow;
+        using (var dialog = new Form { Text = "Destino y cantidad del vuelo", Width = 480, Height = 300, StartPosition = FormStartPosition.CenterParent })
         {
             var p = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, Padding = new Padding(12), WrapContents = false };
             var dest = new TextBox { CharacterCasing = CharacterCasing.Upper, MaxLength = 3 };
             var total = new NumericUpDown { Minimum = 1, Maximum = 999, Value = 1 };
+            var first = new NumericUpDown { Minimum = 1, Maximum = 999, Value = 1 };
             var ok = new Button { Text = "Continuar", DialogResult = DialogResult.OK, AutoSize = true };
             p.Controls.AddRange(new Control[] { new Label { Text = "Destino del tramo (IATA; no itinerario final)", AutoSize = true }, dest,
-                new Label { Text = "Total de pasajeros según Sabre", AutoSize = true }, total, ok });
+                new Label { Text = "Total de pasajeros según Sabre", AutoSize = true }, total, new Label { Text = "Nbr de la primera fila COMPLETA visible", AutoSize = true }, first, ok });
             dialog.Controls.Add(p);
             if (ShowForegroundDialog(dialog) != DialogResult.OK) return;
-            destination = dest.Text.Trim(); expected = (int)total.Value;
+            destination = dest.Text.Trim(); expected = (int)total.Value; firstRow = (int)first.Value;
         }
-        if (!Regex.IsMatch(destination, @"^[A-Z]{3}$")) { MessageBox.Show(this,"Código de destino inválido."); return; }
+        if (firstRow > expected || !Regex.IsMatch(destination, @"^[A-Z]{3}$")) { MessageBox.Show(this,"Código de destino inválido."); return; }
         var mode = MessageBox.Show(this, "Abrí Sabre DOCS/OB. Seleccioná desde Nbr hasta el final de la línea DOCS e incluí los separadores.\nSí: scroll automático (hasta 12 pantallas o 80 filas por lote).\nNo: una pantalla.\nCancelar: salir. Esc detiene la captura.", "Gemini DOCS", MessageBoxButtons.YesNoCancel);
         if (mode == DialogResult.Cancel) return;
         if (mode == DialogResult.Yes && (SystemInformation.MouseWheelScrollLines < 1 || SystemInformation.MouseWheelScrollLines > 3))
@@ -181,7 +242,6 @@ public sealed partial class BubbleMainForm
         var cursor = Cursor.Position;
         try
         {
-            using var reader = new TesseractDocsReader();
             Hide(); await Task.Delay(250,token);
             using var selector = new SelectionForm();
             if (selector.ShowDialog() != DialogResult.OK) return;
@@ -199,20 +259,24 @@ public sealed partial class BubbleMainForm
                 }
                 unchanged = 0;
                 List<GeminiDocsCapture.Candidate> pageRows;
-                try { pageRows = await Task.Run(() => GeminiDocsCapture.ReadPage(frame,reader,token),token); }
+                try { pageRows = await Task.Run(() => GeminiDocsCapture.ReadPage(frame,token),token); }
                 catch (FormatException ex) { warnings.Add(ex.Message); break; }
-                if ((candidates.Count > 0 && !pageRows.Any(r => candidates.ContainsKey(r.Row))) ||
-                    pageRows.Any(r => r.Row > expected) ||
-                    candidates.Count + pageRows.Count(r => !candidates.ContainsKey(r.Row)) > 80)
+                int overlap=candidates.Count==0 ? 0 : GeminiDocsCapture.Overlap(
+                    candidates.Values.Select(r=>r.Fingerprint).ToList(),pageRows.Select(r=>r.Fingerprint).ToList());
+                int startRow=candidates.Count==0?firstRow:candidates.Keys.Last()-overlap+1;
+                if ((candidates.Count>0 && overlap==0) ||
+                    startRow+pageRows.Count-1>expected || candidates.Count+pageRows.Count-overlap>80 ||
+                    pageRows.Skip(overlap).Any(r=>candidates.Values.Any(old=>old.Fingerprint==r.Fingerprint)))
                 {
-                    foreach (var r in pageRows) r.Dispose();
-                    warnings.Add("Sin solapamiento, fuera del total o límite de lote; continuá manualmente.");
+                    foreach(var r in pageRows)r.Dispose();
+                    warnings.Add("No se pudo demostrar continuidad visual o se alcanzó el límite; continuá manualmente.");
                     break;
                 }
-                foreach (var r in pageRows)
+                for(int i=0;i<pageRows.Count;i++)
                 {
-                    if (!candidates.TryGetValue(r.Row, out var old)) candidates.Add(r.Row,r);
-                    else if (!old.HasCrops && r.HasCrops) { old.Dispose(); candidates[r.Row] = r; }
+                    var r=pageRows[i] with { Row=startRow+i };
+                    if(!candidates.TryGetValue(r.Row,out var old)) candidates.Add(r.Row,r);
+                    else if(!old.HasCrops&&r.HasCrops) {old.Dispose();candidates[r.Row]=r;}
                     else r.Dispose();
                 }
                 previous?.Dispose(); previous = (Bitmap)frame.Clone();
@@ -276,7 +340,7 @@ public sealed class GeminiDocsResultsForm : Form
         Text = "Gemini DOCS — filtro preventivo";
         Size = new Size(1100,650);
         var notice = new Label { Dock = DockStyle.Top, Height = 86, Text =
-            $"Filas del lote: {rows.Count}/{total}. {warnings}\nConfirmá los cuatro campos de cada fila comparándolos con Sabre. No se validaron fechas, edad, residencia ni itinerario completo. Verificá Timatic siempre." };
+            $"Filas del lote: {rows.Count}/{total}. {warnings}\nConfirmá el Nbr y los cuatro campos de cada fila comparándolos con Sabre. El Nbr se deriva de la primera fila indicada y la continuidad visual. No se validaron fechas, edad, residencia ni itinerario completo. Verificá Timatic siempre." };
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40 };
         bar.Controls.AddRange(new Control[] {new Label { Text = "Fecha de viaje:",AutoSize=true },_date,_query,_stop,_alerts});
         _grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText="Campos verificados",FillWeight=60 });

@@ -264,14 +264,27 @@ internal static class Program
     {
         var geminiDocs = GeminiDocsPilot.Parse("[{\"fila\":1,\"nacionalidad\":\"PE\",\"emisor\":\"AR\",\"tipo\":\"I\",\"destino\":\"LIM\"},{\"fila\":2,\"nacionalidad\":\"CO\",\"emisor\":\"CO\",\"tipo\":\"V\",\"destino\":\"LIM\"}]");
         Check(geminiDocs.Count == 2 && geminiDocs[0].Nacionalidad == "PE" && geminiDocs[0].Emisor == "AR" && geminiDocs[1].Tipo == "", "Gemini DOCS pilot keeps fields separate and does not guess type");
-        var glyphText = "I/AR/12345678/PE/21JAN1990/M/01JAN2030/FAKE/TEST";
-        var glyphs = glyphText.Select((c,i) => new TesseractDocsReader.Glyph(c,new Rectangle(i*8,0,7,12))).ToList();
-        var located = GeminiDocsCapture.LocateFields(glyphs);
-        Check(located is not null && located.Type.Left == 0 && located.Issuer.Left == 16 &&
-            located.Nationality.Left == glyphText.IndexOf("PE",StringComparison.Ordinal)*8 &&
-            located.Issuer.Right < glyphText.IndexOf("12345678",StringComparison.Ordinal)*8,
-            "Gemini DOCS crops only the type, issuer and nationality glyphs, not document number");
-        Check(GeminiDocsCapture.LocateFields(glyphs.Take(12).ToList()) is null,"Gemini DOCS rejects truncated documentary prefix");
+        using(var line=new Bitmap(220,15))
+        {
+            using(var g=Graphics.FromImage(line))g.Clear(Color.White);
+            // Synthetic raster, not actual passenger data: four repeated
+            // slash strokes, variable-width masked identifier.
+            for(int y=0;y<9;y++)
+            {
+                line.SetPixel(12,3+y,Color.Black);
+                foreach(int x in new[]{14,33,92,111})
+                    line.SetPixel(x+(y<3?2:y<7?1:0),3+y,Color.Black);
+                foreach(int x in new[]{19,25,39,46,53,60,67,74,81,87,97,104})
+                    line.SetPixel(x,3+y,Color.Black);
+            }
+            var visual=GeminiDocsCapture.LocateVisualFields(line);
+            Check(visual is not null && visual.Type.Left==12 && visual.Issuer.Left==17 &&
+                visual.Nationality.Left==95 && visual.Nationality.Right==111,
+                "Gemini DOCS visual slash matcher isolates only three code regions without OCR");
+            Check(GeminiDocsCapture.Overlap(new[]{"a","b","c"},new[]{"b","c","d"})==2 &&
+                GeminiDocsCapture.Overlap(new[]{"a","b","c"},new[]{"d","e"})==0,
+                "Gemini DOCS visual fingerprints prove ordered overlap");
+        }
         TestDocsVisa();
         TestStitching();
         TestCdcBkupReader();

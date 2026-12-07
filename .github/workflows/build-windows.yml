@@ -46,26 +46,26 @@ jobs:
         shell: pwsh
         run: ./.github/package-tesseract.ps1
 
-      - name: Subir AEP Control v2.36.1 como artifact
+      - name: Subir AEP Control v2.36.2 como artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AEP-Control-v2.36.1-win-x64
+          name: AEP-Control-v2.36.2-win-x64
           path: publish/
           if-no-files-found: error
           retention-days: 30
 
-      - name: Crear o actualizar Release v2.36.1
+      - name: Crear o actualizar Release v2.36.2
         if: github.event_name != 'pull_request'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v2.36.1"
-          $asset = "AEP-Control-v2.36.1-win-x64.zip"
+          $tag = "v2.36.2"
+          $asset = "AEP-Control-v2.36.2-win-x64.zip"
           Compress-Archive -Path publish/* -DestinationPath $asset -Force
           gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag $asset --repo $env:GITHUB_REPOSITORY --title "AEP Control v2.36.1" --notes "Filtro preventivo DOCS con OCR local, scroll y consulta migratoria web orientativa."
+            gh release create $tag $asset --repo $env:GITHUB_REPOSITORY --title "AEP Control v2.36.2" --notes "Filtro preventivo DOCS con OCR local, scroll y consulta migratoria web orientativa."
           } else {
             gh release upload $tag $asset --repo $env:GITHUB_REPOSITORY --clobber
           }
