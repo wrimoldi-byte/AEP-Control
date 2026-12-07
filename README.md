@@ -1,3 +1,8 @@
+## v2.35.5 — OCR por línea DOCS y confirmación manual
+
+- Los bloques dudosos se separan en líneas horizontales de texto; Tesseract lee cada DOCS por separado. Una nacionalidad delimitada puede conservarse como candidata aunque el emisor, tipo o fechas sean ilegibles. No se adivinan tipos ni emisores y no se reemplaza una lectura contradictoria. Las candidatas requieren verificación manual.
+- Botón Verificar / corregir DOCS para completar los campos migratorios de una fila comparándolos con Sabre. No altera el Excel de lecturas originales. Consulta orientativa solamente; validar Timatic e itinerario completo. Pendiente comprobar precisión y velocidad en Sabre real.
+
 ## v2.35.4 — Reintento de bloques dudosos
 
 - Conserva los bloques físicos. Relee a 4x y 5x los bloques con DOCS incompletos o tipo ilegible. Solo sustituye una lectura si las variantes concuerdan en los datos del documento, fila, nacionalidad y tipo recuperado. No suma resultados ni deduce el tipo documental por nacionalidad. Si no hay acuerdo conserva el estado de revisión. La precisión en Sabre y el rendimiento aún deben verificarse.

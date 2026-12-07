@@ -693,7 +693,7 @@ public sealed partial class BubbleMainForm : Form
                     var docs = parsed.Documents;
                     var rows = parsed.Rows;
                     var associated = docs.Where(d => d.PassengerRow.Length > 0).Select(d => d.PassengerRow).Distinct().Count();
-                    diagnostics.Add($"Pantalla {page + 1}: motor=Tesseract por bloques, bloques={bandTexts.Count}, filas OCR={rows.Count}, filas asociadas={associated}, DOCS={docs.Count}, sin asociación={parsed.Unanchored}, rechazados={parsed.Rejected}");
+                    diagnostics.Add($"Pantalla {page + 1}: motor=Tesseract por bloques y líneas, bloques={bandTexts.Count}, filas OCR={rows.Count}, filas asociadas={associated}, DOCS={docs.Count}, sin asociación={parsed.Unanchored}, rechazados={parsed.Rejected}");
                     if (lastRows is not null && !lastRows.Overlaps(rows))
                     { warnings.Add("Capturas sin filas comunes. Scroll detenido; comprobar continuidad manualmente."); break; }
                     visible.UnionWith(rows);
@@ -727,7 +727,7 @@ public sealed partial class BubbleMainForm : Form
         foreach (var rowNumber in visible.Except(recognized).OrderBy(x => int.Parse(x)))
             resultDocs.Add(new PassengerDocument { PassengerRow = rowNumber });
         resultDocs = resultDocs.OrderBy(d => int.TryParse(d.PassengerRow, out var number) ? number : int.MaxValue).ToList();
-        var coverage = $"Destino de tramo confirmado: {flightDestination} | Motor: Tesseract por bloques | Filas detectadas: {visible.Count} | filas con nacionalidad candidata: {recognized.Count} | DOCS estructurados únicos: {unique.Count} | conflictos: {conflicts.Count}";
+        var coverage = $"Destino de tramo confirmado: {flightDestination} | Motor: Tesseract por bloques y líneas | Filas detectadas: {visible.Count} | filas con nacionalidad candidata: {recognized.Count} | DOCS estructurados únicos: {unique.Count} | conflictos: {conflicts.Count}";
         using var results = new PassengerDocumentsForm(resultDocs, coverage + "\r\n" + string.Join("\r\n", warnings), string.Join("\r\n", diagnostics));
         ShowForegroundDialog(results);
     }

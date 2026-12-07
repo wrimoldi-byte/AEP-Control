@@ -229,6 +229,68 @@ public static class PassengerDocumentParser
     private static readonly Regex FocusedDocument = new(
         @"^\s*(?<type>[IPVL1])(?<typeSep>\s*/\s*|\s*)(?<issuer>[A-Z]{2,3})\s*/\s*(?<number>[A-Z0-9 ]{4,24})\s*/\s*(?<nat>[A-Z]{2,3})\s*/\s*(?<birth>\d{2}\s*(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*\d{2,4})\s*/\s*(?<sex>[FMXU]I?)\s*/\s*(?<expiry>[^/]+)(?:/(?<surname>[^/]+))?(?:/(?<names>.*))?$", RegexOptions.Compiled);
 
+    // A line physically isolated within one passenger block may contain a
+    // readable nationality even when later dates or the first separator fail.
+    private static readonly Regex IsolatedPrefix = new(
+        @"^\s*(?<type>[IPVL1]{1,3})(?<sep>\s*/\s*|\s*)(?<issuer>[A-Z0-9]{2,3})\s*/\s*(?<number>[A-Z0-9 ]{4,24})\s*/\s*(?<nat>[A-Z]{2,3})\s*/\s*(?<tail>.*)$",
+        RegexOptions.Compiled);
+    private static readonly Regex IsolatedTail = new(
+        @"^(?<birth>\d{2}\s*(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*\d{2,4})\s*/\s*(?<sex>[FMXU]I?)\s*/?\s*(?<expiry>\d{2}\s*(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*\d{2,4})(?:/(?<surname>[^/]+))?(?:/(?<names>.*))?$",
+        RegexOptions.Compiled);
+
+    private static PassengerDocument? ParseIsolatedLine(string line, string row, string headerSurname, string headerDestination, string flightDestination)
+    {
+        var m = IsolatedPrefix.Match(line);
+        if (!m.Success || row.Length == 0) return null;
+        var number = Compact(m.Groups["number"].Value);
+        var nat = m.Groups["nat"].Value;
+        if (!IsCountry(nat) || number.Length < 4 || number.Length > 20 || !number.Any(char.IsDigit)) return null;
+        var issuer = m.Groups["issuer"].Value;
+        var type = m.Groups["type"].Value;
+        var tail = IsolatedTail.Match(m.Groups["tail"].Value);
+        var surname = tail.Success ? CleanName(tail.Groups["surname"].Value) : "";
+        var names = tail.Success ? CleanName(tail.Groups["names"].Value.Replace('/', ' ')) : "";
+        // The physical block anchors this candidate to the row, but an
+        // inconsistent surname must not be assigned to that row.
+        if (surname.Length > 0 && !surname.StartsWith(headerSurname, StringComparison.Ordinal)) return null;
+        var destConflict = headerDestination.Length > 0 && headerDestination != flightDestination;
+        return new PassengerDocument
+        {
+            PassengerRow = row, Destination = destConflict ? "" : flightDestination,
+            Nationality = nat, IssuingCountry = IsCountry(issuer) ? issuer : "",
+            DocumentNumber = number, DocumentType = (type is "I" or "P") && m.Groups["sep"].Value.Contains('/') ? type : "",
+            BirthDate = tail.Success ? ParseDate(tail.Groups["birth"].Value, true) : DateTime.MinValue,
+            ExpirationDate = tail.Success ? ParseDate(tail.Groups["expiry"].Value, false) : DateTime.MinValue,
+            Sex = tail.Success ? tail.Groups["sex"].Value : "", Surname = headerSurname, GivenNames = names,
+            ReadingNote = "Nacionalidad candidata de línea DOCS aislada. Verificar manualmente fila, nacionalidad, emisor, tipo y fechas."
+        };
+    }
+
+    public static string IsolatedBandText(string original, string header, IEnumerable<string> lines, string destination)
+    {
+        var headers = Normalize(original).Split('\n').Where(l => FocusedHeader.IsMatch(l) && !l.Contains('/')).ToList();
+        if (headers.Count == 1) header = headers[0];
+        var isolated = header.Trim() + "\n" + string.Join("\n", lines.Where(l => !string.IsNullOrWhiteSpace(l))
+            .Select(l => "@DOCS@ " + Regex.Replace(l.Trim(), @"\s*\r?\n\s*", " ")));
+        var first = ParseFocusedPage(original, destination);
+        var second = ParseFocusedPage(isolated, destination);
+        if (second.Rows.Count != 1 || second.Documents.Count == 0) return original;
+        if (first.Rows.Count > 0 && !first.Rows.SetEquals(second.Rows)) return original;
+        if (first.Documents.Count == 0) return isolated;
+        // Do not merge contradictory reads or replace an established document
+        // with another number, nationality or row.
+        if (first.Documents.Count != second.Documents.Count) return original;
+        foreach (var d in first.Documents)
+        {
+            var other = second.Documents.FirstOrDefault(o => o.PassengerRow == d.PassengerRow &&
+                o.DocumentNumber == d.DocumentNumber && o.Nationality == d.Nationality);
+            if (other is null || (d.IssuingCountry.Length > 0 && other.IssuingCountry.Length > 0 && d.IssuingCountry != other.IssuingCountry) ||
+                (d.DocumentType.Length > 0 && other.DocumentType.Length > 0 && d.DocumentType != other.DocumentType) ||
+                d.Destination != other.Destination) return original;
+        }
+        return BandQuality(second) > BandQuality(first) ? isolated : original;
+    }
+
     // The confirmed flight destination is the segment only, not an onward itinerary.
     // A missing/garbled passenger name is not grounds to invent a row association.
     public static StrictPage ParseFocusedPage(string text, string flightDestination)
@@ -239,6 +301,13 @@ public static class PassengerDocumentParser
         int rejected = 0, unanchored = 0;
         foreach (var line in Normalize(text).Split('\n'))
         {
+            if (line.StartsWith("@DOCS@ ", StringComparison.Ordinal))
+            {
+                var recovered = ParseIsolatedLine(line[7..], row, headerSurname, headerDestination, flightDestination);
+                if (recovered is not null) docs.Add(recovered);
+                else rejected++;
+                continue;
+            }
             var m = FocusedDocument.Match(line);
             if (m.Success)
             {

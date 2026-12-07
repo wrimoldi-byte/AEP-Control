@@ -244,6 +244,16 @@ internal static class Program
         Check(PassengerDocumentParser.SelectBandRetry(unclearType, clearType, differentCountry, "LIM") == unclearType, "Band retry rejects conflicting nationality");
         Check(PassengerDocumentParser.SelectBandRetry("1 EJEMPLO ANA", clearType, clearType, "LIM") == clearType, "Band retry recovers missing DOCS only by agreement");
         Check(PassengerDocumentParser.SelectBandRetry("2 EJEMPLO ANA", clearType, clearType, "LIM") == "2 EJEMPLO ANA", "Band retry does not transfer another row");
+        var isolatedMissing = PassengerDocumentParser.IsolatedBandText("8 EJEMPLO ANA LIM Y-O 4A", "8 EJEMPLO ANA", new[] {
+            "V/C0/TEST12345/CO/21DEC1997/FI08SEP2029/EJEMPLOIANA" }, "LIM");
+        var isolatedPage = PassengerDocumentParser.ParseFocusedPage(isolatedMissing, "LIM");
+        Check(isolatedPage.Documents.Count == 1 && isolatedPage.Documents[0].PassengerRow == "8" &&
+            isolatedPage.Documents[0].Nationality == "CO" && isolatedPage.Documents[0].IssuingCountry == "" &&
+            isolatedPage.Documents[0].DocumentType == "" && isolatedPage.Documents[0].ReadingNote.Length > 0,
+            "Isolated line preserves explicit nationality despite fused type and expiry without inventing issuer");
+        var noReplace = PassengerDocumentParser.IsolatedBandText(clearType, "1 EJEMPLO ANA", new[] {
+            "VVAR/TEST9876/CO/25APR1973/M/19APR2032/EJEMPLO/ANA" }, "LIM");
+        Check(noReplace == clearType, "Isolated line cannot override conflicting nationality");
         var profile = VisaProfile.FromDocument(docs[0], new DateTime(2026, 12, 6));
         var prompt = VisaLookupClient.BuildPrompt(profile, new DateTime(2026, 12, 6));
         Check(profile.Nationality == "USA" && profile.Issuer == "ARG" && !prompt.Contains("TEST0001") && !prompt.Contains("EJEMPLO"), "Visa request excludes identifying DOCS data");
