@@ -208,6 +208,13 @@ internal static class Program
         var contradictory = PassengerDocumentParser.ParseStrictPage("1 EJEMPLO ANA LIM Y-O 4A\nP/AR/TEST0001/CO/01JAN1990/F/01JAN2030/EJEMPLO/ANA").Documents[0];
         PassengerDocumentParser.AccumulateStrict(uniqueStrict, contradictory, conflictsStrict);
         Check(uniqueStrict.Count == 1 && conflictsStrict.Count == 1 && uniqueStrict.Values.First().Nationality == "", "Strict DOCS quarantines conflicting nationalities");
+        var focused = PassengerDocumentParser.ParseFocusedPage("1 EJEMPLO ANA MR\nV/PE/TEST1234/PE/25APR1973/M/19APR2032/EJEMPLO/ANA\n2 PRUEBA LUIS LIM Y-O 4A\nP/AR/TEST 1235/AR/17JUL1980/F/17JUL2032/PRUEBA/LUIS\n3 MUESTRA EVA SCL Y-O 5A\nP/PE/TEST1236/PE/01JAN1980/F/01JAN2030/MUESTRA/EVA\n4 EJEMPLO ANA\nP/PE/TEST1237/PE/01JAN1980/F/01JAN2030/OTRO/ANA", "LIM");
+        Check(focused.Rows.Count == 4 && focused.Documents.Count == 4 && focused.Documents[0].Nationality == "PE" &&
+            focused.Documents[0].PassengerRow == "1" && focused.Documents[0].DocumentType == "" && focused.Documents[0].ReadingNote.Length > 0,
+            "Focused OCR recovers nationality without guessing damaged document type");
+        Check(focused.Documents[1].PassengerRow == "2" && focused.Documents[1].Destination == "LIM" &&
+            focused.Documents[2].Destination == "" && focused.Documents[2].ReadingNote.Length > 0 &&
+            focused.Documents[3].PassengerRow == "", "Confirmed segment destination does not override conflicting OCR or surname mismatch");
         var profile = VisaProfile.FromDocument(docs[0], new DateTime(2026, 12, 6));
         var prompt = VisaLookupClient.BuildPrompt(profile, new DateTime(2026, 12, 6));
         Check(profile.Nationality == "USA" && profile.Issuer == "ARG" && !prompt.Contains("TEST0001") && !prompt.Contains("EJEMPLO"), "Visa request excludes identifying DOCS data");

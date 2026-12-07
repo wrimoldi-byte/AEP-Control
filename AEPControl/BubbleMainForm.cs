@@ -616,9 +616,24 @@ public sealed partial class BubbleMainForm : Form
 
     private async Task ReadPassengerDocumentsAsync()
     {
-        var mode = MessageBox.Show(this, "Abrí DOCS/OB desde el primer pasajero. Seleccioná desde el Nbr hasta el final de las líneas DOCS, incluyendo Dest y C.\n\nSí: scroll automático.\nNo: probar solamente una pantalla.\nCancelar: salir.\nEsc detiene la lectura.", "Leer DOCS · visa", MessageBoxButtons.YesNoCancel);
+        var mode = MessageBox.Show(this, "Abrí DOCS/OB desde el primer pasajero. Seleccioná la mitad izquierda de la lista, desde Nbr hasta Asiento o el final de las líneas DOCS. Evitá columnas de iconos a la derecha.\n\nSí: scroll automático.\nNo: probar solamente una pantalla.\nCancelar: salir.\nEsc detiene la lectura.", "Leer DOCS · visa", MessageBoxButtons.YesNoCancel);
         if (mode == DialogResult.Cancel) return;
         bool onePage = mode == DialogResult.No;
+        string flightDestination;
+        using (var destDialog = new Form { Text = "Confirmar destino del tramo", Width = 450, Height = 185,
+            StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, TopMost = true })
+        {
+            var label = new Label { Text = "Ingresá el aeropuerto de destino de este vuelo (ej. LIM).\nNo corresponde al itinerario final del pasajero.", Left = 12, Top = 12, Width = 410, Height = 42 };
+            var value = new TextBox { Left = 12, Top = 60, Width = 110, MaxLength = 3, CharacterCasing = CharacterCasing.Upper };
+            var ok = new Button { Text = "Confirmar", Left = 130, Top = 58, Width = 100, DialogResult = DialogResult.OK };
+            var cancelDest = new Button { Text = "Cancelar", Left = 240, Top = 58, Width = 100, DialogResult = DialogResult.Cancel };
+            destDialog.Controls.AddRange(new Control[] { label, value, ok, cancelDest });
+            destDialog.AcceptButton = ok; destDialog.CancelButton = cancelDest;
+            if (destDialog.ShowDialog(this) != DialogResult.OK) return;
+            flightDestination = value.Text.Trim();
+        }
+        if (flightDestination.Length != 3 || !flightDestination.All(c => c >= 'A' && c <= 'Z'))
+        { MessageBox.Show(this, "Ingresá un código IATA de tres letras."); return; }
         if (!onePage && (SystemInformation.MouseWheelScrollLines < 1 || SystemInformation.MouseWheelScrollLines > 3))
         {
             MessageBox.Show(this, "Configurá la rueda de Windows entre 1 y 3 líneas para evitar saltar pasajeros.", "Leer DOCS");
@@ -674,15 +689,15 @@ public sealed partial class BubbleMainForm : Form
                     string engine = tess is null ? "Windows" : "Tesseract";
                     if (tess is not null)
                     {
-                        try { text = await Task.Run(() => OcrService.ReadDocsTesseract(frame, tess, false), token); }
+                        try { text = await Task.Run(() => OcrService.ReadDocsTesseractFocused(frame, tess), token); }
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         { warnings.Add("Tesseract falló: " + ex.GetType().Name + ". Lectura detenida; no se mezclan motores."); break; }
                     }
                     else text = await OcrService.ReadCdcRowsAsync(frame);
-                    var parsed = PassengerDocumentParser.ParseStrictPage(text);
+                    var parsed = PassengerDocumentParser.ParseFocusedPage(text, flightDestination);
                     var docs = parsed.Documents;
                     var rows = parsed.Rows;
-                    diagnostics.Add($"Pantalla {page + 1}: motor={engine}, filas={rows.Count}, DOCS estructurados={docs.Count}, sin asociación={parsed.Unanchored}, rechazados={parsed.Rejected}, caracteres={text.Length}, barras={text.Count(c => c == '/')}");
+                    diagnostics.Add($"Pantalla {page + 1}: motor={engine}, filas={rows.Count}, DOCS con nacionalidad={docs.Count}, sin asociación={parsed.Unanchored}, rechazados={parsed.Rejected}, caracteres={text.Length}, barras={text.Count(c => c == '/')}");
                     if (lastRows is not null && !lastRows.Overlaps(rows))
                         warnings.Add("Capturas sin filas comunes: posible salto o error OCR. Revisar continuidad.");
                     visible.UnionWith(rows);
@@ -704,7 +719,7 @@ public sealed partial class BubbleMainForm : Form
         catch (Exception ex) { warnings.Add("Lectura interrumpida: " + ex.Message); }
         finally { Cursor.Position = cursor; Show(); Activate(); }
         foreach (var d in unique.Values)
-            if (d.PassengerRow.Length > 0 && d.ReadingNote.Length == 0) recognized.Add(d.PassengerRow);
+            if (d.PassengerRow.Length > 0 && d.Nationality.Length > 0) recognized.Add(d.PassengerRow);
         if (conflicts.Count > 0) warnings.Add($"{conflicts.Count} documentos con datos contradictorios; bloqueados para consulta.");
         if (visible.Except(recognized).Any())
             warnings.Add("Filas visibles sin DOCS legible: " + string.Join(", ", visible.Except(recognized).OrderBy(x => int.Parse(x))));
@@ -715,7 +730,7 @@ public sealed partial class BubbleMainForm : Form
         foreach (var rowNumber in visible.Except(recognized).OrderBy(x => int.Parse(x)))
             resultDocs.Add(new PassengerDocument { PassengerRow = rowNumber });
         resultDocs = resultDocs.OrderBy(d => int.TryParse(d.PassengerRow, out var number) ? number : int.MaxValue).ToList();
-        var coverage = $"Motor: {(tess is null ? "Windows" : "Tesseract")} | Filas detectadas: {visible.Count} | filas asociadas: {recognized.Count} | DOCS estructurados únicos: {unique.Count} | conflictos: {conflicts.Count}";
+        var coverage = $"Destino de tramo confirmado: {flightDestination} | Motor: {(tess is null ? "Windows" : "Tesseract")} | Filas detectadas: {visible.Count} | filas con nacionalidad candidata: {recognized.Count} | DOCS estructurados únicos: {unique.Count} | conflictos: {conflicts.Count}";
         using var results = new PassengerDocumentsForm(resultDocs, coverage + "\r\n" + string.Join("\r\n", warnings), string.Join("\r\n", diagnostics));
         ShowForegroundDialog(results);
     }

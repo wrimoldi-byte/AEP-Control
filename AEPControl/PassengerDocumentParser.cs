@@ -224,6 +224,70 @@ public static class PassengerDocumentParser
         return new StrictPage(docs, rows, rejected, unanchored);
     }
 
+    private static readonly Regex FocusedHeader = new(
+        @"^\s*(?<row>[1-9]\d{0,2})\s+(?<surname>[A-Z][A-Z'\-]{1,})(?:\s+|$)", RegexOptions.Compiled);
+    private static readonly Regex FocusedDocument = new(
+        @"^\s*(?<type>[IPVL1])(?<typeSep>\s*/\s*|\s*)(?<issuer>[A-Z]{2,3})\s*/\s*(?<number>[A-Z0-9 ]{4,24})\s*/\s*(?<nat>[A-Z]{2,3})\s*/\s*(?<birth>\d{2}\s*(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*\d{2,4})\s*/\s*(?<sex>[FMXU]I?)\s*/\s*(?<expiry>[^/]+)(?:/(?<surname>[^/]+))?(?:/(?<names>.*))?$", RegexOptions.Compiled);
+
+    // The confirmed flight destination is the segment only, not an onward itinerary.
+    // A missing/garbled passenger name is not grounds to invent a row association.
+    public static StrictPage ParseFocusedPage(string text, string flightDestination)
+    {
+        var rows = new HashSet<string>(StringComparer.Ordinal);
+        var docs = new List<PassengerDocument>();
+        string row = "", headerSurname = "", headerDestination = "";
+        int rejected = 0, unanchored = 0;
+        foreach (var line in Normalize(text).Split('\n'))
+        {
+            var m = FocusedDocument.Match(line);
+            if (m.Success)
+            {
+                var issuer = m.Groups["issuer"].Value;
+                var nat = m.Groups["nat"].Value;
+                var number = Compact(m.Groups["number"].Value);
+                if (!IsCountry(issuer) || !IsCountry(nat) || !number.Any(char.IsDigit) || number.Length > 20)
+                { rejected++; row = headerSurname = headerDestination = ""; continue; }
+                var birth = ParseDate(m.Groups["birth"].Value, true);
+                var expiry = ParseDate(m.Groups["expiry"].Value, false);
+                var surname = CleanName(m.Groups["surname"].Value);
+                var names = CleanName(Regex.Replace(m.Groups["names"].Value, @"/+\s*S\s*\d+\s*$", "").Replace('/', ' '));
+                var type = m.Groups["type"].Value;
+                var typeCertain = type is "I" or "P" && m.Groups["typeSep"].Value.Contains('/');
+                var attached = row.Length > 0 && surname.Split(' ')[0] == headerSurname;
+                var destConflict = headerDestination.Length > 0 && headerDestination != flightDestination;
+                if (!attached) unanchored++;
+                var note = attached && !destConflict && typeCertain && birth != DateTime.MinValue && expiry != DateTime.MinValue &&
+                    Regex.IsMatch(surname, @"^[A-Z][A-Z '\-]+$") && Regex.IsMatch(names, @"^[A-Z][A-Z '\-]*$")
+                    ? "" : "Lectura parcial o asociación dudosa. Verificar fila, nacionalidad y documento en Sabre antes de consultar.";
+                docs.Add(new PassengerDocument
+                {
+                    PassengerRow = attached ? row : "", Destination = attached && !destConflict ? flightDestination : "",
+                    Nationality = nat, IssuingCountry = issuer, DocumentNumber = number,
+                    DocumentType = typeCertain ? type : "", BirthDate = birth, ExpirationDate = expiry,
+                    Sex = m.Groups["sex"].Value, Surname = surname, GivenNames = names, ReadingNote = note
+                });
+                if (!attached) row = headerSurname = headerDestination = "";
+                continue;
+            }
+            var header = FocusedHeader.Match(line);
+            if (header.Success && !line.Contains('/'))
+            {
+                row = header.Groups["row"].Value;
+                headerSurname = header.Groups["surname"].Value;
+                var full = StrictHeader.Match(line);
+                headerDestination = full.Success ? full.Groups["dest"].Value : "";
+                rows.Add(row);
+                continue;
+            }
+            if (AnyHeader.IsMatch(line) || (line.Count(c => c == '/') >= 3))
+            {
+                if (line.Count(c => c == '/') >= 3) rejected++;
+                row = headerSurname = headerDestination = "";
+            }
+        }
+        return new StrictPage(docs, rows, rejected, unanchored);
+    }
+
     public static string StrictIdentity(PassengerDocument d) =>
         $"{d.DocumentType}|{d.IssuingCountry}|{d.DocumentNumber}".ToUpperInvariant();
 

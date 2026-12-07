@@ -308,6 +308,14 @@ public static class OcrService
         return reader.Read(enhanced);
     }
 
+    public static string ReadDocsTesseractFocused(Bitmap bitmap, TesseractDocsReader reader)
+    {
+        // The selection should contain only the left half of the Sabre table.
+        // Enlarge that selection without thresholding away thin slash strokes.
+        using var enhanced = Enhance(bitmap, 3, 1.15f, false);
+        return reader.Read(enhanced, Tesseract.PageSegMode.SingleBlock);
+    }
+
     private static IEnumerable<(string Language, OcrEngine Engine)> CreateEngines()
     {
         var created = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

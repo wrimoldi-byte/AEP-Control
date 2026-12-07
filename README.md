@@ -1,3 +1,8 @@
+## v2.35.2 — DOCS enfocado en nacionalidad
+
+- Seleccionar mitad izquierda de la tabla Sabre y confirmar manualmente el IATA del tramo. El código no representa el itinerario completo. Un destino OCR incompatible bloquea la consulta.
+- Reconoce nacionalidad aunque el tipo documental sea ilegible, sin inferirlo. Asociación solo por apellido y fila, campos dudosos en revisión. Mantiene un único motor por recorrido. No autoriza embarque; comprobar todos los datos en Sabre y Timatic. Validación en Sabre pendiente.
+
 ## v2.35.1 — DOCS lectura conservadora
 
 - Un solo OCR por recorrido (Tesseract si está disponible, Windows en caso contrario), sin sumar interpretaciones parciales. Estructura explícita de DOCS y asociación de destino/fila solo si coincide el primer apellido. No descarta documentos completos sin asociación: los deja pendientes, sin consulta migratoria ni exportación.
