@@ -21,7 +21,7 @@ public sealed class PassengerDocumentsForm : Form
 
     public PassengerDocumentsForm(IReadOnlyList<PassengerDocument> documents, string captureWarnings = "", string diagnostic = "")
     {
-        _documents = documents.Where(d => d.DocumentNumber.Length > 0).ToList();
+        _documents = documents.Where(d => d.DocumentNumber.Length > 0 && d.ReadingNote.Length == 0 && d.PassengerRow.Length > 0).ToList();
         _reviews.AddRange(documents.Select(d => new DocReview(d)));
         Text = $"Leer DOCS · Control visa — {_documents.Count} completos / {documents.Count(d => d.HasRecognizedDocument)} reconocidos / {documents.Count} registros";
         StartPosition = FormStartPosition.CenterParent;
@@ -104,7 +104,8 @@ public sealed class PassengerDocumentsForm : Form
         if (settings.ProtectedKey.Length == 0 || !settings.FreeProjectConfirmed)
         { MessageBox.Show(this, "Primero configurá la clave de Gemini y un proyecto sin facturación en Configurar IA.", "Consulta visa"); return; }
         var date = _date.Value.Date;
-        var groups = _reviews.Where(r => r.Document.HasRecognizedDocument).GroupBy(r => VisaProfile.FromDocument(r.Document, date)).ToList();
+        var groups = _reviews.Where(r => r.Document.HasRecognizedDocument && r.Document.ReadingNote.Length == 0 && r.Document.PassengerRow.Length > 0 && r.Document.Destination.Length == 3).GroupBy(r => VisaProfile.FromDocument(r.Document, date)).ToList();
+        if (groups.Count == 0) { MessageBox.Show(this, "No hay DOCS con asociación y destino suficientemente legibles. Revisá en Sabre.", "Consulta visa"); return; }
         if (MessageBox.Show(this, $"Consultar hasta {groups.Count} perfiles distintos para {date:d}? Google Search puede no estar disponible en el plan gratuito o generar cargos si el proyecto tiene facturación. Confirmá que tu proyecto no tiene facturación. No se envían datos identificatorios.", "Consulta migratoria", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
         using var cancel = new CancellationTokenSource();
         _cancel = cancel; _query.Enabled = false; _date.Enabled = false;

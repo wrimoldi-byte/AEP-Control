@@ -152,6 +152,103 @@ public static class PassengerDocumentParser
         return documents;
     }
 
+    // Operational mode: only explicit, structurally complete DOCS. A
+    // header may anchor a document only when the leading surname agrees.
+    private static readonly Regex StrictDoc = new(
+        @"^\s*(?:SSR\s+DOCS\s+)?(?<type>[IP])\s*/\s*(?<issuer>[A-Z]{2,3})\s*/\s*(?<number>[A-Z0-9]{4,20})\s*/\s*(?<nat>[A-Z]{2,3})\s*/\s*(?<birth>\d{2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\d{2,4})\s*/\s*(?<sex>[FMXU]I?)\s*/\s*(?<expiry>\d{2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\d{2,4})\s*/\s*(?<surname>[A-Z][A-Z '\-]+)\s*/\s*(?<names>[A-Z][A-Z /'\-]*)(?:/S\d+)?\s*$",
+        RegexOptions.Compiled);
+    private static readonly Regex StrictHeader = new(
+        @"^\s*(?<row>[1-9]\d{0,2})\s+(?<surname>[A-Z][A-Z'\-]{1,})\s+(?<body>.*?)\b(?<dest>[A-Z]{3})\s+[JYWCF]\s*[-–]?\s*[A-Z]\b",
+        RegexOptions.Compiled);
+    private static readonly Regex AnyHeader = new(@"^\s*[1-9]\d{0,3}\s+[A-Z]", RegexOptions.Compiled);
+
+    public sealed record StrictPage(List<PassengerDocument> Documents, HashSet<string> Rows, int Rejected, int Unanchored);
+
+    public static StrictPage ParseStrictPage(string text)
+    {
+        var docs = new List<PassengerDocument>();
+        var rows = new HashSet<string>(StringComparer.Ordinal);
+        string row = "", dest = "", surname = "";
+        int rejected = 0, unanchored = 0;
+        foreach (var line in Normalize(text).Split('\n'))
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            var header = StrictHeader.Match(line);
+            if (header.Success)
+            {
+                row = header.Groups["row"].Value;
+                dest = header.Groups["dest"].Value;
+                surname = header.Groups["surname"].Value;
+                rows.Add(row);
+                continue;
+            }
+            if (AnyHeader.IsMatch(line))
+            {
+                row = dest = surname = "";
+                continue;
+            }
+            // Do not normalize a lost slash into an invented field boundary.
+            var m = StrictDoc.Match(line);
+            if (!m.Success)
+            {
+                if (PartialStart.IsMatch(line) && line.Count(c => c == '/') >= 3)
+                    { rejected++; row = dest = surname = ""; }
+                continue;
+            }
+            var issuer = m.Groups["issuer"].Value;
+            var nat = m.Groups["nat"].Value;
+            var number = m.Groups["number"].Value;
+            if (!IsCountry(issuer) || !IsCountry(nat) || !number.Any(char.IsDigit))
+                { rejected++; row = dest = surname = ""; continue; }
+            var birth = ParseDate(m.Groups["birth"].Value, true);
+            var expiry = ParseDate(m.Groups["expiry"].Value, false);
+            var docSurname = CleanName(m.Groups["surname"].Value);
+            var docNames = CleanName(m.Groups["names"].Value.Replace('/', ' '));
+            var sex = m.Groups["sex"].Value;
+            // A different surname must never inherit the previous row or destination.
+            // Infants with a different surname remain visible but unassociated.
+            var attached = row.Length > 0 && docSurname.Split(' ')[0] == surname;
+            if (!attached) unanchored++;
+            var note = attached && birth != DateTime.MinValue && expiry != DateTime.MinValue
+                ? "" : "Verificar asociación de pasajero, destino y fechas en Sabre.";
+            docs.Add(new PassengerDocument
+            {
+                PassengerRow = attached ? row : "",
+                Destination = attached ? dest : "",
+                Nationality = nat, IssuingCountry = issuer, DocumentNumber = number,
+                DocumentType = m.Groups["type"].Value, BirthDate = birth, ExpirationDate = expiry,
+                Sex = sex, Surname = docSurname, GivenNames = docNames, ReadingNote = note
+            });
+            if (!attached) row = dest = surname = "";
+        }
+        return new StrictPage(docs, rows, rejected, unanchored);
+    }
+
+    public static string StrictIdentity(PassengerDocument d) =>
+        $"{d.DocumentType}|{d.IssuingCountry}|{d.DocumentNumber}".ToUpperInvariant();
+
+    // Repeated frames are not additional passengers. Conflicting OCR for
+    // the same document is retained once, but is quarantined from visa queries.
+    public static void AccumulateStrict(Dictionary<string, PassengerDocument> result, PassengerDocument doc, HashSet<string> conflicts)
+    {
+        var key = StrictIdentity(doc);
+        if (!result.TryGetValue(key, out var old)) { result[key] = doc; return; }
+        if (conflicts.Contains(key)) return;
+        bool disagreement = old.Nationality != doc.Nationality ||
+            old.Surname != doc.Surname || old.GivenNames != doc.GivenNames ||
+            (old.BirthDate != DateTime.MinValue && doc.BirthDate != DateTime.MinValue && old.BirthDate != doc.BirthDate) ||
+            (old.ExpirationDate != DateTime.MinValue && doc.ExpirationDate != DateTime.MinValue && old.ExpirationDate != doc.ExpirationDate) ||
+            (old.PassengerRow.Length > 0 && doc.PassengerRow.Length > 0 && old.PassengerRow != doc.PassengerRow) ||
+            (old.Destination.Length > 0 && doc.Destination.Length > 0 && old.Destination != doc.Destination);
+        if (disagreement)
+        {
+            conflicts.Add(key);
+            result[key] = new PassengerDocument { DocumentType = old.DocumentType, IssuingCountry = old.IssuingCountry,
+                DocumentNumber = old.DocumentNumber, ReadingNote = "Lecturas contradictorias del mismo documento. Verificar manualmente en Sabre." };
+        }
+        else if (old.ReadingNote.Length > 0 && doc.ReadingNote.Length == 0) result[key] = doc;
+    }
+
     // Do not let an ambiguous or damaged date discard a readable nationality.
     // Two-digit birth years use the latest non-future century, but if a
     // plausible centenarian would have a different age category leave unknown.

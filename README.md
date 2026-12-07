@@ -1,3 +1,8 @@
+## v2.35.1 — DOCS lectura conservadora
+
+- Un solo OCR por recorrido (Tesseract si está disponible, Windows en caso contrario), sin sumar interpretaciones parciales. Estructura explícita de DOCS y asociación de destino/fila solo si coincide el primer apellido. No descarta documentos completos sin asociación: los deja pendientes, sin consulta migratoria ni exportación.
+- Deduplicación por tipo, emisor y número; discrepancias bloqueadas. No garantiza que números OCR diferentes correspondan a personas distintas, ni cobertura total. Detiene la captura ante cobertura baja. Revisar todas las filas en Sabre y validar Timatic.
+
 ## v2.35.0 — Tesseract OCR local experimental para DOCS
 
 - Tesseract se prueba primero a escala 3x, con recorte alternativo y Windows OCR de respaldo. No envía capturas ni textos DOCS fuera del equipo. El diagnóstico diferencia motores.

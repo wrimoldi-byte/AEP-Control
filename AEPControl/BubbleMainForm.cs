@@ -627,6 +627,7 @@ public sealed partial class BubbleMainForm : Form
         var unique = new Dictionary<string, PassengerDocument>(StringComparer.OrdinalIgnoreCase);
         var visible = new HashSet<string>();
         var recognized = new HashSet<string>();
+        var conflicts = new HashSet<string>();
         var warnings = new HashSet<string>();
         var diagnostics = new List<string>();
         var cursor = Cursor.Position;
@@ -667,100 +668,33 @@ public sealed partial class BubbleMainForm : Form
                     }
                     if (previous is not null) moved = true;
                     unchanged = 0;
-                    string text = "";
-                    int tessCount = 0, tessNarrowCount = 0, fullCount = 0, narrowCount = 0, stripCount = 0;
+                    // Choose one engine for this entire scan. Never union independent
+                    // OCR interpretations of the same image.
+                    string text;
+                    string engine = tess is null ? "Windows" : "Tesseract";
                     if (tess is not null)
                     {
                         try { text = await Task.Run(() => OcrService.ReadDocsTesseract(frame, tess, false), token); }
                         catch (Exception ex) when (ex is not OperationCanceledException)
-                        { warnings.Add("Tesseract falló: " + ex.GetType().Name + ". Se intentará Windows OCR."); }
+                        { warnings.Add("Tesseract falló: " + ex.GetType().Name + ". Lectura detenida; no se mezclan motores."); break; }
                     }
-                    var docs = PassengerDocumentParser.Parse(text);
-                    var rows = PassengerDocumentParser.VisibleRows(text);
-                    tessCount = docs.Count;
-                    void MergeCandidate(string alternative)
-                    {
-                        var altDocs = PassengerDocumentParser.Parse(alternative);
-                        var altRows = PassengerDocumentParser.VisibleRows(alternative);
-                        rows.UnionWith(altRows);
-                        foreach (var candidate in altDocs)
-                        {
-                            var existing = docs.FindIndex(d => d.Key == candidate.Key);
-                            if (existing < 0)
-                            {
-                                // A partial OCR and a complete OCR of the same anchored document
-                                // must not appear twice. Never merge merely by nationality.
-                                existing = docs.FindIndex(d => d.PassengerRow.Length > 0 && d.PassengerRow == candidate.PassengerRow &&
-                                    d.Nationality == candidate.Nationality && d.BirthDate != DateTime.MinValue &&
-                                    d.BirthDate == candidate.BirthDate && d.Sex == candidate.Sex &&
-                                    (d.DocumentNumber.Length == 0 || candidate.DocumentNumber.Length == 0));
-                                if (existing < 0) docs.Add(candidate);
-                                else if (docs[existing].DocumentNumber.Length == 0 && candidate.DocumentNumber.Length > 0) docs[existing] = candidate;
-                            }
-                            else if (docs[existing].Destination.Length == 0 && candidate.Destination.Length > 0)
-                                docs[existing] = candidate;
-                        }
-                    }
-                    if (tess is not null && (docs.Count < rows.Count || docs.Count == 0 || rows.Count < 3))
-                    {
-                        try
-                        {
-                            var t = await Task.Run(() => OcrService.ReadDocsTesseract(frame, tess, true), token);
-                            tessNarrowCount = PassengerDocumentParser.Parse(t).Count;
-                            MergeCandidate(t);
-                        }
-                        catch (Exception ex) when (ex is not OperationCanceledException)
-                        { warnings.Add("Recorte Tesseract falló: " + ex.GetType().Name); }
-                    }
-                    if (docs.Count < rows.Count || docs.Count == 0 || docs.Any(d => d.Destination.Length == 0) || rows.Count < 3)
-                    {
-                        var win = await OcrService.ReadCdcRowsAsync(frame);
-                        fullCount = PassengerDocumentParser.Parse(win).Count;
-                        MergeCandidate(win);
-                        if (text.Length == 0) text = win;
-                    }
-                    if (docs.Count < rows.Count || docs.Count == 0 || docs.Any(d => d.Destination.Length == 0))
-                    {
-                        var narrow = await OcrService.ReadDocsNarrowRowsAsync(frame);
-                        narrowCount = PassengerDocumentParser.Parse(narrow).Count;
-                        MergeCandidate(narrow);
-                    }
-                    if (docs.Count < rows.Count || docs.Count == 0)
-                    {
-                        var strips = await OcrService.ReadDocsLineStripsAsync(frame, token);
-                        stripCount = PassengerDocumentParser.Parse(strips).Count;
-                        MergeCandidate(strips);
-                    }
-                    diagnostics.Add($"Pantalla {page + 1}: filas={rows.Count}, Tesseract={tessCount}, Tesseract recorte={tessNarrowCount}, Windows={fullCount}, recorte={narrowCount}, líneas={stripCount}, documentos={docs.Count}, parciales={docs.Count(d => d.ReadingNote.Length > 0)}");
-                    diagnostics.Add($"OCR pantalla: {text.Length} caracteres, {text.Count(c => c == '/')} barras, {text.Split('\n').Count(l => l.Count(char.IsDigit) >= 8)} líneas con números; no incluye texto ni datos personales.");
+                    else text = await OcrService.ReadCdcRowsAsync(frame);
+                    var parsed = PassengerDocumentParser.ParseStrictPage(text);
+                    var docs = parsed.Documents;
+                    var rows = parsed.Rows;
+                    diagnostics.Add($"Pantalla {page + 1}: motor={engine}, filas={rows.Count}, DOCS estructurados={docs.Count}, sin asociación={parsed.Unanchored}, rechazados={parsed.Rejected}, caracteres={text.Length}, barras={text.Count(c => c == '/')}");
                     if (lastRows is not null && !lastRows.Overlaps(rows))
                         warnings.Add("Capturas sin filas comunes: posible salto o error OCR. Revisar continuidad.");
                     visible.UnionWith(rows);
-                    if (rows.Count == 0) warnings.Add("Una pantalla no mostró números de pasajero reconocibles.");
+                    if (rows.Count == 0) warnings.Add("Una pantalla no mostró números de pasajero con destino reconocible.");
                     foreach (var doc in docs)
-                    {
-                        if (doc.PassengerRow.Length > 0) recognized.Add(doc.PassengerRow);
-                        var same = unique.Values.FirstOrDefault(d => d.Key != doc.Key && d.PassengerRow.Length > 0 && d.PassengerRow == doc.PassengerRow &&
-                            d.Nationality == doc.Nationality && d.BirthDate != DateTime.MinValue && d.BirthDate == doc.BirthDate &&
-                            d.Sex == doc.Sex && (d.DocumentNumber.Length == 0 || doc.DocumentNumber.Length == 0));
-                        if (same is not null)
-                        {
-                            if (same.DocumentNumber.Length > 0 && doc.DocumentNumber.Length == 0) continue;
-                            if (same.DocumentNumber.Length == 0 && doc.DocumentNumber.Length > 0) unique.Remove(same.Key);
-                        }
-                        if (!unique.TryGetValue(doc.Key, out var prior) ||
-                            (prior.Destination.Length == 0 && doc.Destination.Length > 0) ||
-                            (prior.Destination == doc.Destination && prior.BirthDate == DateTime.MinValue && doc.BirthDate != DateTime.MinValue))
-                            unique[doc.Key] = doc;
-                        else if (prior.Destination.Length > 0 && doc.Destination.Length > 0 && prior.Destination != doc.Destination)
-                            warnings.Add("Hay registros con destinos OCR contradictorios: verificar la lista en Sabre.");
-                    }
+                        PassengerDocumentParser.AccumulateStrict(unique, doc, conflicts);
                     lastRows = rows;
                     previous?.Dispose();
                     previous = (Bitmap)frame.Clone();
                     if (onePage) { warnings.Add("Prueba de una pantalla: lectura parcial, no es la lista completa."); break; }
-                    if (page == 0 && (docs.Count == 0 || (rows.Count >= 4 && docs.Count * 2 < rows.Count)))
-                    { warnings.Add("Primera pantalla con cobertura OCR insuficiente. Se detuvo el scroll para evitar omitir pasajeros. Ajustar recorte o escala de Sabre y repetir."); break; }
+                    if (docs.Count == 0 || rows.Count == 0 || (rows.Count >= 4 && docs.Count(d => d.PassengerRow.Length > 0) * 2 < rows.Count))
+                    { warnings.Add("Pantalla con cobertura OCR insuficiente. Se detuvo el scroll para evitar omitir pasajeros. Ajustar recorte o escala de Sabre y repetir."); break; }
                     if (page == 149) warnings.Add("Límite de 150 capturas alcanzado. Continuar desde esta pantalla.");
                 }
             }
@@ -769,6 +703,9 @@ public sealed partial class BubbleMainForm : Form
         catch (OperationCanceledException) { warnings.Add("Captura detenida: resultados parciales."); }
         catch (Exception ex) { warnings.Add("Lectura interrumpida: " + ex.Message); }
         finally { Cursor.Position = cursor; Show(); Activate(); }
+        foreach (var d in unique.Values)
+            if (d.PassengerRow.Length > 0 && d.ReadingNote.Length == 0) recognized.Add(d.PassengerRow);
+        if (conflicts.Count > 0) warnings.Add($"{conflicts.Count} documentos con datos contradictorios; bloqueados para consulta.");
         if (visible.Except(recognized).Any())
             warnings.Add("Filas visibles sin DOCS legible: " + string.Join(", ", visible.Except(recognized).OrderBy(x => int.Parse(x))));
         if (unique.Count == 0) warnings.Add("No se reconocieron documentos. Revisar el recorte y seleccionar desde Nbr hasta el final de las líneas DOCS.");
@@ -778,7 +715,7 @@ public sealed partial class BubbleMainForm : Form
         foreach (var rowNumber in visible.Except(recognized).OrderBy(x => int.Parse(x)))
             resultDocs.Add(new PassengerDocument { PassengerRow = rowNumber });
         resultDocs = resultDocs.OrderBy(d => int.TryParse(d.PassengerRow, out var number) ? number : int.MaxValue).ToList();
-        var coverage = $"Filas detectadas: {visible.Count} | filas con documento: {recognized.Count} | documentos únicos: {unique.Count}";
+        var coverage = $"Motor: {(tess is null ? "Windows" : "Tesseract")} | Filas detectadas: {visible.Count} | filas asociadas: {recognized.Count} | DOCS estructurados únicos: {unique.Count} | conflictos: {conflicts.Count}";
         using var results = new PassengerDocumentsForm(resultDocs, coverage + "\r\n" + string.Join("\r\n", warnings), string.Join("\r\n", diagnostics));
         ShowForegroundDialog(results);
     }

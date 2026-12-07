@@ -198,6 +198,16 @@ internal static class Program
         Check(broken.Count == 2 && broken[0].Nationality == "PE" && broken[1].Nationality == "CO" &&
             broken.All(d => d.DocumentNumber == "" && d.HasRecognizedDocument && d.ReadingNote.Length > 0),
             "Partial DOCS recovers country before date without inventing missing number; unknown code rejected");
+        var strict = PassengerDocumentParser.ParseStrictPage("1 EJEMPLO ANA LIM Y-O 4A\nP/AR/TEST0001/US/01JAN1990/F/01JAN2030/EJEMPLO/ANA\nP/CO/TEST0002/CO/01JAN1980/M/01JAN2030/OTRO/LUIS\n1098 FALSO LIM Y-O 4A\nP/PE/TEST0003/PE/01JAN1980/M/01JAN2030/FALSO/LUIS\nPPE/1234567/FJ/25APR1973/M/19APR2032/FALSO/LUIS");
+        Check(strict.Rows.SetEquals(new[] { "1" }) && strict.Documents.Count == 3 && strict.Documents[0].Destination == "LIM" &&
+            strict.Documents.Skip(1).All(d => d.PassengerRow == "" && d.ReadingNote.Length > 0), "Strict DOCS never inherits header on surname mismatch or implausible row");
+        var uniqueStrict = new Dictionary<string, PassengerDocument>(); var conflictsStrict = new HashSet<string>();
+        PassengerDocumentParser.AccumulateStrict(uniqueStrict, strict.Documents[0], conflictsStrict);
+        PassengerDocumentParser.AccumulateStrict(uniqueStrict, strict.Documents[0], conflictsStrict);
+        Check(uniqueStrict.Count == 1 && conflictsStrict.Count == 0, "Strict DOCS deduplicates overlapping frames");
+        var contradictory = PassengerDocumentParser.ParseStrictPage("1 EJEMPLO ANA LIM Y-O 4A\nP/AR/TEST0001/CO/01JAN1990/F/01JAN2030/EJEMPLO/ANA").Documents[0];
+        PassengerDocumentParser.AccumulateStrict(uniqueStrict, contradictory, conflictsStrict);
+        Check(uniqueStrict.Count == 1 && conflictsStrict.Count == 1 && uniqueStrict.Values.First().Nationality == "", "Strict DOCS quarantines conflicting nationalities");
         var profile = VisaProfile.FromDocument(docs[0], new DateTime(2026, 12, 6));
         var prompt = VisaLookupClient.BuildPrompt(profile, new DateTime(2026, 12, 6));
         Check(profile.Nationality == "USA" && profile.Issuer == "ARG" && !prompt.Contains("TEST0001") && !prompt.Contains("EJEMPLO"), "Visa request excludes identifying DOCS data");
