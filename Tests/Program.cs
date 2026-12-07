@@ -262,6 +262,8 @@ internal static class Program
 
     private static void Main()
     {
+        var geminiDocs = GeminiDocsPilot.Parse("[{\"fila\":1,\"nacionalidad\":\"PE\",\"emisor\":\"AR\",\"tipo\":\"I\",\"destino\":\"LIM\"},{\"fila\":2,\"nacionalidad\":\"CO\",\"emisor\":\"CO\",\"tipo\":\"V\",\"destino\":\"LIM\"}]");
+        Check(geminiDocs.Count == 2 && geminiDocs[0].Nacionalidad == "PE" && geminiDocs[0].Emisor == "AR" && geminiDocs[1].Tipo == "", "Gemini DOCS pilot keeps fields separate and does not guess type");
         TestDocsVisa();
         TestStitching();
         TestCdcBkupReader();

@@ -1,3 +1,7 @@
+## v2.36.0 — Piloto Gemini Vision DOCS
+
+Clic derecho en Leer documentación de PAX: genera una muestra ficticia con ocho filas o abre una imagen previamente anonimizada. Vista previa y confirmación explícita antes de transmitir a Gemini. No captura Sabre en esta modalidad. Devuelve solo fila, nacionalidad, emisor, tipo y destino; comprueba ocho filas ficticias contra valores esperados. No se integra con la consulta de visas ni autoriza embarque. El OCR local anterior queda disponible mediante clic izquierdo. No enviar capturas reales a la API gratuita; la lectura automática real necesita autorización y tratamiento de datos apropiado. La prueba de API requiere clave y conexión del usuario.
+
 ## v2.35.5 — OCR por línea DOCS y confirmación manual
 
 - Los bloques dudosos se separan en líneas horizontales de texto; Tesseract lee cada DOCS por separado. Una nacionalidad delimitada puede conservarse como candidata aunque el emisor, tipo o fechas sean ilegibles. No se adivinan tipos ni emisores y no se reemplaza una lectura contradictoria. Las candidatas requieren verificación manual.

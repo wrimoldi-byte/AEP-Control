@@ -79,6 +79,8 @@ public sealed partial class BubbleMainForm : Form
 
         var readDocuments = new Button { Text = "Leer documentación de PAX", AutoSize = true, Padding = new Padding(10, 7, 10, 7) };
         readDocuments.Click += async (_, _) => await ReadPassengerDocumentsAsync();
+        readDocuments.MouseUp += async (_, e) => { if (e.Button == MouseButtons.Right) await TestGeminiDocsAsync(); };
+        readDocuments.Text += " (clic derecho: prueba Gemini)";
 
         var cdcBkup = new Button { Text = "CDC EE.UU. · BKUP", AutoSize = true, Padding = new Padding(10, 7, 10, 7) };
         cdcBkup.Click += async (_, _) => await ScanCdcBkupAsync();
