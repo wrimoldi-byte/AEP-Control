@@ -178,8 +178,114 @@ internal static class Program
     }
 
     [STAThread]
+    private static void TestDocsVisa()
+    {
+        var text = "1 EJEMPLO ANA LIM Y-O 4A\nP/AR/TEST0001/US/01JAN1990/F/01JAN2030/EJEMPLO/ANA\n" +
+            "P/PER/TEST0002/PER/01JAN2026/FI/01JAN2030/EJEMPLO/ALMA/LUZ/S1\n" +
+            "2 PRUEBA JUAN SCL Y-N 6F\nI/CO/TEST0003/CO/01JAN1980/M/01JAN2030/PRUEBA/JUAN";
+        var docs = PassengerDocumentParser.Parse(text);
+        Check(docs.Count == 3 && docs[1].Sex == "FI" && docs[1].GivenNames == "ALMA LUZ", "DOCS preserves infant and multiple names");
+        Check(docs[0].Nationality == "US" && docs[0].IssuingCountry == "AR" && docs[0].Destination == "LIM" && docs[2].Destination == "SCL", "DOCS separates issuer, nationality and row destination");
+        Check(PassengerDocumentParser.VisibleRows(text).Count == 2, "DOCS counts visible passenger headers");
+        var shortDates = PassengerDocumentParser.Parse("15 PRUEBA ANA SCL Y-O 26C 0\nP/CL/TEST1234/CL/04APR97/F/30DEC30/PRUEBA/ANA\n16 PRUEBA LUIS SCL Y-G 24D\nI/CL/TEST1235/CL/10 JAN 1961/M/22 NOV 2029/PRUEBA/LUIS");
+        Check(shortDates.Count == 2 && shortDates[0].BirthDate.Year == 1997 && shortDates[0].ExpirationDate.Year == 2030 && shortDates[1].BirthDate.Year == 1961, "DOCS accepts mixed two and four digit years and OCR spaces");
+        var partial = PassengerDocumentParser.Parse("17 EJEMPLO SCL Y-N 3A\nP/CL/TEST1236/US/??/F/??/EJEMPLO/ANA");
+        Check(partial.Count == 1 && partial[0].Nationality == "US" && partial[0].BirthDate == DateTime.MinValue && partial[0].ExpirationDate == DateTime.MinValue, "Unreadable dates retain nationality and require review");
+        var relaxed = PassengerDocumentParser.Parse("18 PRUEBA ANA LIM YM\nP PE TEST9876 PE 25 APR 1973 M 19 APR 2032 PRUEBA/ANA\n19 PRUEBA LUIS SCL Y-G\n1/CL/TEST9877/CL/10JAN1961/M/22NOV2029/PRUEBA/LUIS");
+        Check(relaxed.Count == 2 && relaxed[0].Nationality == "PE" && relaxed[0].Destination == "LIM" && relaxed[0].BirthDate.Year == 1973, "DOCS OCR tolerates missing separators and compact class");
+        Check(relaxed[1].DocumentType == "" && relaxed[1].Nationality == "CL", "DOCS uncertain type is not guessed");
+        var broken = PassengerDocumentParser.Parse("1 PRUEBA ANA LIM Y-O 4A\nIPE/1234567/PE/25APR1973/M/19APR2032/PRUEBA/ANA\n2 EJEMPLO LUIS LIM Y-G 6C\nPIPER12345678/CO25APR1973/M/19APR2032/EJEMPLO/LUIS\n3 EJEMPLO EVA LIM Y-O 4B\nPPE/1234567/ZZ/25APR1973/F/19APR2032/EJEMPLO/EVA");
+        Check(broken.Count == 2 && broken[0].Nationality == "PE" && broken[1].Nationality == "CO" &&
+            broken.All(d => d.DocumentNumber == "" && d.HasRecognizedDocument && d.ReadingNote.Length > 0),
+            "Partial DOCS recovers country before date without inventing missing number; unknown code rejected");
+        var strict = PassengerDocumentParser.ParseStrictPage("1 EJEMPLO ANA LIM Y-O 4A\nP/AR/TEST0001/US/01JAN1990/F/01JAN2030/EJEMPLO/ANA\nP/CO/TEST0002/CO/01JAN1980/M/01JAN2030/OTRO/LUIS\n1098 FALSO LIM Y-O 4A\nP/PE/TEST0003/PE/01JAN1980/M/01JAN2030/FALSO/LUIS\nPPE/1234567/FJ/25APR1973/M/19APR2032/FALSO/LUIS");
+        Check(strict.Rows.SetEquals(new[] { "1" }) && strict.Documents.Count == 3 && strict.Documents[0].Destination == "LIM" &&
+            strict.Documents.Skip(1).All(d => d.PassengerRow == "" && d.ReadingNote.Length > 0), "Strict DOCS never inherits header on surname mismatch or implausible row");
+        var uniqueStrict = new Dictionary<string, PassengerDocument>(); var conflictsStrict = new HashSet<string>();
+        PassengerDocumentParser.AccumulateStrict(uniqueStrict, strict.Documents[0], conflictsStrict);
+        PassengerDocumentParser.AccumulateStrict(uniqueStrict, strict.Documents[0], conflictsStrict);
+        Check(uniqueStrict.Count == 1 && conflictsStrict.Count == 0, "Strict DOCS deduplicates overlapping frames");
+        var contradictory = PassengerDocumentParser.ParseStrictPage("1 EJEMPLO ANA LIM Y-O 4A\nP/AR/TEST0001/CO/01JAN1990/F/01JAN2030/EJEMPLO/ANA").Documents[0];
+        PassengerDocumentParser.AccumulateStrict(uniqueStrict, contradictory, conflictsStrict);
+        Check(uniqueStrict.Count == 1 && conflictsStrict.Count == 1 && uniqueStrict.Values.First().Nationality == "", "Strict DOCS quarantines conflicting nationalities");
+        var focused = PassengerDocumentParser.ParseFocusedPage("1 EJEMPLO ANA MR\nV/PE/TEST1234/PE/25APR1973/M/19APR2032/EJEMPLO/ANA\n2 PRUEBA LUIS LIM Y-O 4A\nP/AR/TEST 1235/AR/17JUL1980/F/17JUL2032/PRUEBA/LUIS\n3 MUESTRA EVA SCL Y-O 5A\nP/PE/TEST1236/PE/01JAN1980/F/01JAN2030/MUESTRA/EVA\n4 EJEMPLO ANA\nP/PE/TEST1237/PE/01JAN1980/F/01JAN2030/OTRO/ANA", "LIM");
+        Check(focused.Rows.Count == 4 && focused.Documents.Count == 4 && focused.Documents[0].Nationality == "PE" &&
+            focused.Documents[0].PassengerRow == "1" && focused.Documents[0].DocumentType == "" && focused.Documents[0].ReadingNote.Length > 0,
+            "Focused OCR recovers nationality without guessing damaged document type");
+        Check(focused.Documents[1].PassengerRow == "2" && focused.Documents[1].Destination == "LIM" &&
+            focused.Documents[2].Destination == "" && focused.Documents[2].ReadingNote.Length > 0 &&
+            focused.Documents[3].PassengerRow == "", "Confirmed segment destination does not override conflicting OCR or surname mismatch");
+        var bands = PassengerDocumentParser.ParseFocusedBands(new[] {
+            "1 EJEMPLO ANA\nP/PE/TEST1234/PE/25APR1973/M/19APR2032/EJEMPLO/ANA",
+            "2 PRUEBA LUIS\nP/CO/TEST1235/CO/17JUL1980/F/17JUL2032/PRUEBA/LUIS",
+            "2 MUESTRA EVA\nP/PE/TEST1236/PE/01JAN1980/F/01JAN2030/MUESTRA/EVA",
+            "P/AR/TEST1237/AR/01JAN1980/F/01JAN2030/EJEMPLO/ANA"
+        }, "LIM");
+        Check(bands.Documents.Count == 4 && bands.Documents[0].PassengerRow == "1" &&
+            bands.Documents.Skip(1).All(d => d.PassengerRow == "" && d.Destination == "" && d.ReadingNote.Length > 0),
+            "Physical DOCS blocks never inherit another header and duplicate rows remain unassociated");
+        using (var sample = new Bitmap(600, 240))
+        {
+            using (var g = Graphics.FromImage(sample))
+            {
+                g.Clear(Color.White);
+                g.FillRectangle(Brushes.SteelBlue, 0, 0, 600, 20);
+                foreach (int y in new[] { 22, 90, 158, 226 }) g.DrawLine(Pens.Gray, 0, y, 599, y);
+                g.DrawString("1 EJEMPLO", SystemFonts.DefaultFont, Brushes.Black, 15, 32);
+            }
+            Check(OcrService.FindDocsRowBands(sample).Count == 3, "Physical Sabre horizontal separators isolate rows");
+        }
+        var unclearType = "1 EJEMPLO ANA\nV/PE/TEST9876/PE/25APR1973/M/19APR2032/EJEMPLO/ANA";
+        var clearType = "1 EJEMPLO ANA\nI/PE/TEST9876/PE/25APR1973/M/19APR2032/EJEMPLO/ANA";
+        var differentType = clearType.Replace("I/PE/", "P/PE/");
+        var differentCountry = clearType.Replace("/PE/25APR", "/CO/25APR");
+        Check(PassengerDocumentParser.SelectBandRetry(unclearType, clearType, clearType, "LIM") == clearType, "Band retry recovers agreed explicit document type");
+        Check(PassengerDocumentParser.SelectBandRetry(unclearType, clearType, differentType, "LIM") == unclearType, "Band retry never guesses conflicting document type");
+        Check(PassengerDocumentParser.SelectBandRetry(unclearType, clearType, differentCountry, "LIM") == unclearType, "Band retry rejects conflicting nationality");
+        Check(PassengerDocumentParser.SelectBandRetry("1 EJEMPLO ANA", clearType, clearType, "LIM") == clearType, "Band retry recovers missing DOCS only by agreement");
+        Check(PassengerDocumentParser.SelectBandRetry("2 EJEMPLO ANA", clearType, clearType, "LIM") == "2 EJEMPLO ANA", "Band retry does not transfer another row");
+        var isolatedMissing = PassengerDocumentParser.IsolatedBandText("8 EJEMPLO ANA LIM Y-O 4A", "8 EJEMPLO ANA", new[] {
+            "V/C0/TEST12345/CO/21DEC1997/FI08SEP2029/EJEMPLOIANA" }, "LIM");
+        var isolatedPage = PassengerDocumentParser.ParseFocusedPage(isolatedMissing, "LIM");
+        Check(isolatedPage.Documents.Count == 1 && isolatedPage.Documents[0].PassengerRow == "8" &&
+            isolatedPage.Documents[0].Nationality == "CO" && isolatedPage.Documents[0].IssuingCountry == "" &&
+            isolatedPage.Documents[0].DocumentType == "" && isolatedPage.Documents[0].ReadingNote.Length > 0,
+            "Isolated line preserves explicit nationality despite fused type and expiry without inventing issuer");
+        var noReplace = PassengerDocumentParser.IsolatedBandText(clearType, "1 EJEMPLO ANA", new[] {
+            "VVAR/TEST9876/CO/25APR1973/M/19APR2032/EJEMPLO/ANA" }, "LIM");
+        Check(noReplace == clearType, "Isolated line cannot override conflicting nationality");
+        var profile = VisaProfile.FromDocument(docs[0], new DateTime(2026, 12, 6));
+        var prompt = VisaLookupClient.BuildPrompt(profile, new DateTime(2026, 12, 6));
+        Check(profile.Nationality == "USA" && profile.Issuer == "ARG" && !prompt.Contains("TEST0001") && !prompt.Contains("EJEMPLO"), "Visa request excludes identifying DOCS data");
+        Check(VisaLookupClient.ParseResponse("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"SIN_VISA_EN_PRINCIPIO\"}]}}]}").Status == "Revisar", "Ungrounded visa advice fails closed");
+    }
+
     private static void Main()
     {
+        var geminiDocs = GeminiDocsPilot.Parse("[{\"fila\":1,\"nacionalidad\":\"PE\",\"emisor\":\"AR\",\"tipo\":\"I\",\"destino\":\"LIM\"},{\"fila\":2,\"nacionalidad\":\"CO\",\"emisor\":\"CO\",\"tipo\":\"V\",\"destino\":\"LIM\"}]");
+        Check(geminiDocs.Count == 2 && geminiDocs[0].Nacionalidad == "PE" && geminiDocs[0].Emisor == "AR" && geminiDocs[1].Tipo == "", "Gemini DOCS pilot keeps fields separate and does not guess type");
+        using(var line=new Bitmap(220,15))
+        {
+            using(var g=Graphics.FromImage(line))g.Clear(Color.White);
+            // Synthetic raster, not actual passenger data: four repeated
+            // slash strokes, variable-width masked identifier.
+            for(int y=0;y<9;y++)
+            {
+                line.SetPixel(12,3+y,Color.Black);
+                foreach(int x in new[]{14,33,92,111})
+                    line.SetPixel(x+(y<3?2:y<7?1:0),3+y,Color.Black);
+                foreach(int x in new[]{19,25,39,46,53,60,67,74,81,87,97,104})
+                    line.SetPixel(x,3+y,Color.Black);
+            }
+            var visual=GeminiDocsCapture.LocateVisualFields(line);
+            Check(visual is not null && visual.Type.Left==12 && visual.Issuer.Left==17 &&
+                visual.Nationality.Left==95 && visual.Nationality.Right==111,
+                "Gemini DOCS visual slash matcher isolates only three code regions without OCR");
+            Check(GeminiDocsCapture.Overlap(new[]{"a","b","c"},new[]{"b","c","d"})==2 &&
+                GeminiDocsCapture.Overlap(new[]{"a","b","c"},new[]{"d","e"})==0,
+                "Gemini DOCS visual fingerprints prove ordered overlap");
+        }
+        TestDocsVisa();
         TestStitching();
         TestCdcBkupReader();
         TestCdcBkupSabreLayout();

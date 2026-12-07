@@ -230,6 +230,231 @@ public static class OcrService
         return reconstructed;
     }
 
+    // DOCS is concentrated in the left part of Sabre. Read it enlarged,
+    // without icons/edits on the right competing with the document characters.
+    public static async Task<string> ReadDocsNarrowRowsAsync(Bitmap bitmap)
+    {
+        var engine = CreateEngines().First().Engine;
+        int width = Math.Clamp((int)(bitmap.Width * 0.72), 1, bitmap.Width);
+        using var crop = bitmap.Clone(new Rectangle(0, 0, width, bitmap.Height), PixelFormat.Format24bppRgb);
+        int scale = Math.Max(1, Math.Min(3, (int)OcrEngine.MaxImageDimension / Math.Max(crop.Width, crop.Height)));
+        using var enhanced = Enhance(crop, scale, 1.45f, false);
+        var result = await RecognizeResultAsync(enhanced, engine);
+        var words = result.Lines.SelectMany(line => line.Words)
+            .Select(word => new CdcOcrWord(word.Text, word.BoundingRect.X, word.BoundingRect.Y,
+                word.BoundingRect.Width, word.BoundingRect.Height));
+        return CdcOcrLayout.BuildRows(words);
+    }
+
+    // Last resort: isolate each horizontal text band before OCR. Sabre
+    // alternates a passenger header and one or more DOCS bands. Ignore solid
+    // row separators and preserve top-to-bottom order. No screenshots saved.
+    public static async Task<string> ReadDocsLineStripsAsync(Bitmap bitmap, CancellationToken token)
+    {
+        var engine = CreateEngines().First().Engine;
+        int width = Math.Clamp((int)(bitmap.Width * 0.78), 1, bitmap.Width);
+        var bands = new List<(int Top, int Bottom)>();
+        int start = -1, last = -1;
+        for (int y = 0; y < bitmap.Height; y++)
+        {
+            int ink = 0, samples = 0;
+            for (int x = 1; x < width; x += 2)
+            {
+                var c = bitmap.GetPixel(x, y);
+                if ((c.R * 299 + c.G * 587 + c.B * 114) / 1000 < 155) ink++;
+                samples++;
+            }
+            bool text = ink >= 3 && ink < samples * 0.48;
+            if (text)
+            {
+                if (start < 0) start = y;
+                last = y;
+            }
+            else if (start >= 0 && y - last > 2)
+            {
+                if (last - start + 1 >= 4 && last - start + 1 <= 60) bands.Add((start, last + 1));
+                start = -1;
+            }
+        }
+        if (start >= 0 && last - start + 1 >= 4 && last - start + 1 <= 60) bands.Add((start, last + 1));
+        var lines = new List<string>();
+        for (int i = 0; i < bands.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var (top, bottom) = bands[i];
+            top = Math.Max(i == 0 ? 0 : bands[i - 1].Bottom, top - 4);
+            bottom = Math.Min(i == bands.Count - 1 ? bitmap.Height : bands[i + 1].Top, bottom + 4);
+            if (bottom <= top) continue;
+            using var strip = bitmap.Clone(new Rectangle(0, top, width, bottom - top), PixelFormat.Format24bppRgb);
+            int scale = Math.Max(1, Math.Min(4, (int)OcrEngine.MaxImageDimension / Math.Max(strip.Width, strip.Height)));
+            using var enhanced = Enhance(strip, scale, 1.5f, false);
+            using var padded = new Bitmap(enhanced.Width, enhanced.Height + 24, PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(padded)) { g.Clear(Color.White); g.DrawImageUnscaled(enhanced, 0, 12); }
+            var result = await RecognizeResultAsync(padded, engine);
+            if (!string.IsNullOrWhiteSpace(result.Text)) lines.Add(result.Text);
+        }
+        return string.Join("\n", lines);
+    }
+
+    // Tesseract uses a different recognizer. Preserve the full horizontal
+    // layout for destination and row association; try a second left crop only
+    // for recovery. The image and OCR text stay in memory on this computer.
+    public static string ReadDocsTesseract(Bitmap bitmap, TesseractDocsReader reader, bool narrow)
+    {
+        using var crop = bitmap.Clone(new Rectangle(0, 0,
+            narrow ? Math.Max(1, (int)(bitmap.Width * 0.72)) : bitmap.Width,
+            bitmap.Height), PixelFormat.Format24bppRgb);
+        using var enhanced = Enhance(crop, 3, 1.35f, false);
+        return reader.Read(enhanced);
+    }
+
+    public static string ReadDocsTesseractFocused(Bitmap bitmap, TesseractDocsReader reader)
+    {
+        // The selection should contain only the left half of the Sabre table.
+        // Enlarge that selection without thresholding away thin slash strokes.
+        using var enhanced = Enhance(bitmap, 3, 1.15f, false);
+        return reader.Read(enhanced, Tesseract.PageSegMode.SingleBlock);
+    }
+
+    // Sabre draws thin horizontal separators across the passenger table.
+    // Use their physical position rather than OCR row ordering.
+    public static List<Rectangle> FindDocsRowBands(Bitmap bitmap)
+    {
+        var boundaries = new List<(int Top, int Bottom)>();
+        int x0 = Math.Max(2, bitmap.Width / 25);
+        int x1 = bitmap.Width - x0;
+        if (x1 - x0 < 100) return new();
+        int start = -1;
+        for (int y = 0; y <= bitmap.Height; y++)
+        {
+            int dark = 0, n = 0;
+            if (y < bitmap.Height)
+                for (int x = x0; x < x1; x += 3)
+                {
+                    var c = bitmap.GetPixel(x, y);
+                    if ((c.R * 299 + c.G * 587 + c.B * 114) / 1000 < 195) dark++;
+                    n++;
+                }
+            bool separator = n > 0 && dark >= n * 0.80;
+            if (separator && start < 0) start = y;
+            if (!separator && start >= 0)
+            {
+                boundaries.Add((start, y));
+                start = -1;
+            }
+        }
+        var bands = new List<Rectangle>();
+        for (int i = 1; i < boundaries.Count; i++)
+        {
+            int top = boundaries[i - 1].Bottom + 1;
+            int bottom = boundaries[i].Top - 1;
+            int height = bottom - top;
+            // Ignore header slivers and large areas without a reliable separator.
+            if (height >= 22 && height <= Math.Max(100, bitmap.Height / 3))
+                bands.Add(new Rectangle(0, top, bitmap.Width, height));
+        }
+        return bands;
+    }
+
+    private static Bitmap EnhanceDocsBand(Bitmap source, int factor = 3, bool stretch = true)
+    {
+        var hist = new int[256];
+        int n = 0;
+        for (int y = 0; y < source.Height; y += 2)
+            for (int x = 0; x < source.Width; x += 2)
+            {
+                var c = source.GetPixel(x, y);
+                hist[(c.R * 299 + c.G * 587 + c.B * 114) / 1000]++;
+                n++;
+            }
+        int low = 0, high = 255, count = 0;
+        while (low < 254 && count + hist[low] < Math.Max(1, n / 100)) count += hist[low++];
+        count = 0;
+        while (high > 1 && count + hist[high] < Math.Max(1, n / 100)) count += hist[high--];
+        float scale = stretch && high - low >= 35 ? 255f / (high - low) : 1f;
+        float offset = scale == 1f ? 0f : -low / 255f * scale;
+        const int pad = 15;
+        var target = new Bitmap(source.Width * factor + pad * 2, source.Height * factor + pad * 2, PixelFormat.Format24bppRgb);
+        using var g = Graphics.FromImage(target);
+        g.Clear(Color.White);
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        using var attrs = new ImageAttributes();
+        attrs.SetColorMatrix(new ColorMatrix(new[]
+        {
+            new[] { .299f * scale, .299f * scale, .299f * scale, 0f, 0f },
+            new[] { .587f * scale, .587f * scale, .587f * scale, 0f, 0f },
+            new[] { .114f * scale, .114f * scale, .114f * scale, 0f, 0f },
+            new[] { 0f, 0f, 0f, 1f, 0f },
+            new[] { offset, offset, offset, 0f, 1f }
+        }));
+        g.DrawImage(source, new Rectangle(pad, pad, source.Width * factor, source.Height * factor),
+            0, 0, source.Width, source.Height, GraphicsUnit.Pixel, attrs);
+        return target;
+    }
+
+    public static List<Rectangle> FindDocsTextLines(Bitmap band)
+    {
+        // Count dark pixels in the left text area only; right-side Sabre
+        // modification icons must not define where a DOCS line starts.
+        var result = new List<Rectangle>();
+        int left = Math.Max(3, band.Width / 100);
+        int right = Math.Max(left + 1, Math.Min(band.Width - 3, band.Width / 2));
+        int top = -1, last = -1;
+        for (int y = 0; y < band.Height; y++)
+        {
+            int ink = 0;
+            for (int x = left; x < right; x++)
+            {
+                var c = band.GetPixel(x, y);
+                if ((c.R * 299 + c.G * 587 + c.B * 114) / 1000 < 165) ink++;
+            }
+            if (ink >= 3) { if (top < 0) top = y; last = y; }
+            else if (top >= 0 && y - last > 2)
+            {
+                if (last - top >= 3) result.Add(new Rectangle(0, Math.Max(0, top - 3), band.Width,
+                    Math.Min(band.Height, last + 4) - Math.Max(0, top - 3)));
+                top = -1;
+            }
+        }
+        if (top >= 0 && last - top >= 3) result.Add(new Rectangle(0, Math.Max(0, top - 3), band.Width,
+            Math.Min(band.Height, last + 4) - Math.Max(0, top - 3)));
+        return result;
+    }
+
+    public static List<string> ReadDocsTesseractBands(Bitmap bitmap, TesseractDocsReader reader, CancellationToken token, string destination)
+    {
+        var texts = new List<string>();
+        foreach (var band in FindDocsRowBands(bitmap))
+        {
+            token.ThrowIfCancellationRequested();
+            using var crop = bitmap.Clone(band, PixelFormat.Format24bppRgb);
+            using var enhanced = EnhanceDocsBand(crop);
+            var first = reader.Read(enhanced, Tesseract.PageSegMode.SingleBlock);
+            if (PassengerDocumentParser.NeedsBandRetry(first, destination))
+            {
+                token.ThrowIfCancellationRequested();
+                var lines = FindDocsTextLines(crop);
+                if (lines.Count >= 2)
+                {
+                    using var headerCrop = crop.Clone(lines[0], PixelFormat.Format24bppRgb);
+                    using var headerImage = EnhanceDocsBand(headerCrop, 4);
+                    var header = reader.Read(headerImage, Tesseract.PageSegMode.SingleLine);
+                    var documentLines = new List<string>();
+                    foreach (var line in lines.Skip(1))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        using var docCrop = crop.Clone(line, PixelFormat.Format24bppRgb);
+                        using var docImage = EnhanceDocsBand(docCrop, 4);
+                        documentLines.Add(reader.Read(docImage, Tesseract.PageSegMode.SingleLine));
+                    }
+                    first = PassengerDocumentParser.IsolatedBandText(first, header, documentLines, destination);
+                }
+            }
+            texts.Add(first);
+        }
+        return texts;
+    }
+
     private static IEnumerable<(string Language, OcrEngine Engine)> CreateEngines()
     {
         var created = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

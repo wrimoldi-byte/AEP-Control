@@ -1,3 +1,69 @@
+## v2.36.2 — Gemini DOCS sin Tesseract en modo IA
+
+El modo IA identifica filas por separadores horizontales, identifica las barras DOCS por coincidencia de píxeles y extrae únicamente los tres campos de código. No reconoce caracteres localmente. El Nbr parte de la primera fila completa indicada por el operador; el scroll requiere solapamiento visual exacto. No envía huellas locales ni capturas originales. Vista previa y autorización obligatorias; cancelar si algún recorte incluye información personal/confidencial. Las posiciones dudosas se dejan vacías, el destino se indica manualmente. Verificar Nbr y campos antes de consulta preventiva. Tesseract continúa únicamente en modo OCR local. Pendiente validación integral en Sabre.
+
+## v2.36.1 — Captura experimental Gemini DOCS
+
+Seleccionar IA Gemini y clic izquierdo en Leer documentación de PAX. Captura local con scroll (hasta 12 pantallas/80 filas por lote), identifica Nbr y aísla recortes de glifos de tipo/emisor/nacionalidad mediante Tesseract. No envía capturas originales; reconstruye una imagen con identificadores temporales, recortes y destino indicado. Revisión visual obligatoria de todos los recortes y autorización de empresa antes del envío. La anonimización automática no es garantía; si hay datos personales, cancelar. Filas sin recortes fiables quedan vacías. Control de solapamiento, total y continuidad; lotes parciales no son vuelos completos. Resultados editables y consulta de perfiles confirmados en Sabre, agrupados, con advertencias de vigencia, edad e itinerario. No autoriza embarque. Clic derecho conserva prueba ficticia, modo OCR local conserva flujo anterior. Pendiente validar con Sabre.
+
+## v2.36.0 — Piloto Gemini Vision DOCS
+
+Clic derecho en Leer documentación de PAX: genera una muestra ficticia con ocho filas o abre una imagen previamente anonimizada. Vista previa y confirmación explícita antes de transmitir a Gemini. No captura Sabre en esta modalidad. Devuelve solo fila, nacionalidad, emisor, tipo y destino; comprueba ocho filas ficticias contra valores esperados. No se integra con la consulta de visas ni autoriza embarque. El OCR local anterior queda disponible mediante clic izquierdo. No enviar capturas reales a la API gratuita; la lectura automática real necesita autorización y tratamiento de datos apropiado. La prueba de API requiere clave y conexión del usuario.
+
+## v2.35.5 — OCR por línea DOCS y confirmación manual
+
+- Los bloques dudosos se separan en líneas horizontales de texto; Tesseract lee cada DOCS por separado. Una nacionalidad delimitada puede conservarse como candidata aunque el emisor, tipo o fechas sean ilegibles. No se adivinan tipos ni emisores y no se reemplaza una lectura contradictoria. Las candidatas requieren verificación manual.
+- Botón Verificar / corregir DOCS para completar los campos migratorios de una fila comparándolos con Sabre. No altera el Excel de lecturas originales. Consulta orientativa solamente; validar Timatic e itinerario completo. Pendiente comprobar precisión y velocidad en Sabre real.
+
+## v2.35.4 — Reintento de bloques dudosos
+
+- Conserva los bloques físicos. Relee a 4x y 5x los bloques con DOCS incompletos o tipo ilegible. Solo sustituye una lectura si las variantes concuerdan en los datos del documento, fila, nacionalidad y tipo recuperado. No suma resultados ni deduce el tipo documental por nacionalidad. Si no hay acuerdo conserva el estado de revisión. La precisión en Sabre y el rendimiento aún deben verificarse.
+
+## v2.35.3 — OCR DOCS por bloques físicos
+
+- Detecta separadores horizontales de Sabre, amplía cada bloque por separado y aplica contraste según el histograma. Los bloques no comparten su encabezado; números de fila duplicados en una misma pantalla o fuera de secuencia quedan sin asociación. No mezcla OCR de otros motores.
+- Requiere seleccionar desde Nbr hasta las líneas DOCS completas, incluyendo bordes horizontales. Los bloques cortados se omiten; la cobertura real debe verificarse. Ante falta de solapamiento o baja cobertura detiene el scroll. No autoriza embarque; comprobar documentos e itinerario en Sabre y Timatic.
+
+## v2.35.2 — DOCS enfocado en nacionalidad
+
+- Seleccionar mitad izquierda de la tabla Sabre y confirmar manualmente el IATA del tramo. El código no representa el itinerario completo. Un destino OCR incompatible bloquea la consulta.
+- Reconoce nacionalidad aunque el tipo documental sea ilegible, sin inferirlo. Asociación solo por apellido y fila, campos dudosos en revisión. Mantiene un único motor por recorrido. No autoriza embarque; comprobar todos los datos en Sabre y Timatic. Validación en Sabre pendiente.
+
+## v2.35.1 — DOCS lectura conservadora
+
+- Un solo OCR por recorrido (Tesseract si está disponible, Windows en caso contrario), sin sumar interpretaciones parciales. Estructura explícita de DOCS y asociación de destino/fila solo si coincide el primer apellido. No descarta documentos completos sin asociación: los deja pendientes, sin consulta migratoria ni exportación.
+- Deduplicación por tipo, emisor y número; discrepancias bloqueadas. No garantiza que números OCR diferentes correspondan a personas distintas, ni cobertura total. Detiene la captura ante cobertura baja. Revisar todas las filas en Sabre y validar Timatic.
+
+## v2.35.0 — Tesseract OCR local experimental para DOCS
+
+- Tesseract se prueba primero a escala 3x, con recorte alternativo y Windows OCR de respaldo. No envía capturas ni textos DOCS fuera del equipo. El diagnóstico diferencia motores.
+- Distribución ZIP: extraer **todos** los archivos juntos, incluidos `x64`, `tessdata` y DLL de runtime. No copiar solamente el EXE. La compilación valida el ejecutable publicado con una captura sintética. Las capturas reales no se guardan ni se suben al repositorio.
+- No garantiza lectura completa: usar prueba de una pantalla, revisar discrepancias, validar documentos y Timatic. Si falla Tesseract, Windows OCR permanece disponible.
+
+## v2.34.3 — Recuperación de nacionalidad de DOCS parcial
+
+- Si faltan barras OCR, recupera únicamente una nacionalidad reconocible inmediatamente antes de una fecha de nacimiento y después de un número documental plausible. No inventa números de documento; toda recuperación parcial queda en revisión manual y se excluye del Excel documental. Los campos dudosos no autorizan consultas concluyentes.
+- Diagnóstico ampliado con cantidad de caracteres, barras y líneas numéricas, sin texto identificatorio. Pruebas sintéticas para separadores perdidos. Pendiente prueba en Sabre real.
+
+## v2.34.2 — OCR DOCS por zonas y líneas
+
+- Lectura local de pantalla completa, recorte izquierdo ampliado y bandas horizontales separadas cuando faltan documentos. Admite separadores OCR perdidos si la estructura sigue siendo inequívoca; no infiere tipo I de 1/L.
+- Modo prueba de una pantalla; si la cobertura inicial es insuficiente, detiene el scroll para corregir el recorte. Las filas visibles sin DOCS aparecen como revisión, no se ocultan. Copia de diagnóstico numérico sin datos personales. No se certifica que todas las filas ni todos los destinos se hayan leído.
+
+## v2.34.1 — Corrección OCR DOCS
+
+- Acepta fechas Sabre con año de dos o cuatro dígitos y espacios OCR. Si la fecha no puede interpretarse, conserva la nacionalidad y marca revisión. No inventa fechas ambiguas de nacimiento.
+- OCR alternativo local cuando la reconstrucción por filas omite documentos. Conserva registros parciales e informa destinos ilegibles. Verificar cobertura en Sabre.
+- Se actualiza el título con la versión real del ejecutable.
+
+## v2.34.0 — DOCS: filtro preventivo de visa (experimental)
+
+- Abrir DOCS/OB desde el inicio y marcar todas las columnas hasta Dest/C y las líneas DOCS completas. Configurar la rueda Windows a 1–3 líneas; captura automática local con solapamiento, Escape detiene. Verificar que llegó al final y que no faltan filas ni infantes. Los avisos de cobertura no garantizan lectura completa.
+- Se toma nacionalidad del cuarto campo DOCS, no del emisor. Se conservan líneas de adulto e infante y se agrupan consultas por nacionalidad/emisor/tipo/destino visible/grupo etario/fecha. Dest no prueba itinerario completo.
+- Confirmar fecha y pulsar Consultar visa; requiere Gemini configurado y disponibilidad de Google Search en el modelo/proyecto. No envía imágenes, nombres, números de documento ni fechas de nacimiento. Puede no estar disponible en el plan gratuito; comprobar costos. La caché en memoria dura durante la ventana y solo para consultas con fuentes en el mismo día.
+- Los resultados son indicios, no autorización de embarque. Abrir detalle con doble clic, verificar autoridad y vigencia de las fuentes y revisar Timatic, ruta completa, residencia, motivo, visados y excepciones. Sin fuentes verificables o ante errores, Revisar. El Excel conserva el formato documental anterior, sin conclusiones de visa.
+- No hay conexión Timatic ni base de datos oficial persistente. No se certifica cobertura OCR ni reglas migratorias de forma automática.
+
 ## v2.33.2 — Corrección de CDC BKUP en Sabre
 
 - Reconoce numeración de fila confundida por OCR (`9` como `S`): ya no pierde a un pasajero cuyo número de fila fue leído como S.
