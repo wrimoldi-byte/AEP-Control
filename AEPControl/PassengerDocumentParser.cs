@@ -288,6 +288,44 @@ public static class PassengerDocumentParser
         return new StrictPage(docs, rows, rejected, unanchored);
     }
 
+    private static PassengerDocument Unassociate(PassengerDocument d, string note) => new()
+    {
+        DocumentType = d.DocumentType, IssuingCountry = d.IssuingCountry, DocumentNumber = d.DocumentNumber,
+        Nationality = d.Nationality, BirthDate = d.BirthDate, ExpirationDate = d.ExpirationDate,
+        Sex = d.Sex, Surname = d.Surname, GivenNames = d.GivenNames, ReadingNote = note
+    };
+
+    // Independent blocks cannot inherit the previous block's row or surname.
+    // Two physical blocks claiming the same row are ambiguous, not two verified passengers.
+    public static StrictPage ParseFocusedBands(IEnumerable<string> bands, string destination)
+    {
+        var pages = bands.Select(b => ParseFocusedPage(b, destination)).ToList();
+        var duplicateRows = pages.SelectMany(p => p.Rows).GroupBy(r => r)
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+        var rows = new HashSet<string>();
+        var docs = new List<PassengerDocument>();
+        int rejected = 0, unanchored = 0;
+        int last = 0;
+        foreach (var p in pages)
+        {
+            rows.UnionWith(p.Rows);
+            rejected += p.Rejected;
+            var row = p.Rows.Count == 1 ? p.Rows.First() : "";
+            var valid = int.TryParse(row, out int number) && number > last && !duplicateRows.Contains(row);
+            if (valid) last = number;
+            foreach (var d in p.Documents)
+            {
+                if (!valid || d.PassengerRow != row)
+                {
+                    unanchored++;
+                    docs.Add(Unassociate(d, "Bloque o fila OCR ambiguos. Verificar manualmente; no se asignó destino."));
+                }
+                else docs.Add(d);
+            }
+        }
+        return new StrictPage(docs, rows, rejected, unanchored);
+    }
+
     public static string StrictIdentity(PassengerDocument d) =>
         $"{d.DocumentType}|{d.IssuingCountry}|{d.DocumentNumber}".ToUpperInvariant();
 

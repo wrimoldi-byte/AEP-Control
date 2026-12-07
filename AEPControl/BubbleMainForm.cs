@@ -616,7 +616,7 @@ public sealed partial class BubbleMainForm : Form
 
     private async Task ReadPassengerDocumentsAsync()
     {
-        var mode = MessageBox.Show(this, "Abrí DOCS/OB desde el primer pasajero. Seleccioná la mitad izquierda de la lista, desde Nbr hasta Asiento o el final de las líneas DOCS. Evitá columnas de iconos a la derecha.\n\nSí: scroll automático.\nNo: probar solamente una pantalla.\nCancelar: salir.\nEsc detiene la lectura.", "Leer DOCS · visa", MessageBoxButtons.YesNoCancel);
+        var mode = MessageBox.Show(this, "Abrí DOCS/OB desde el primer pasajero. Seleccioná la mitad izquierda de la lista incluyendo Nbr, los DOCS completos y las líneas horizontales que separan pasajeros. Incluí el borde superior e inferior de cada fila completa.\n\nSí: scroll automático.\nNo: probar solamente una pantalla.\nCancelar: salir.\nEsc detiene la lectura.", "Leer DOCS · visa", MessageBoxButtons.YesNoCancel);
         if (mode == DialogResult.Cancel) return;
         bool onePage = mode == DialogResult.No;
         string flightDestination;
@@ -650,7 +650,7 @@ public sealed partial class BubbleMainForm : Form
         var token = cancel.Token;
         TesseractDocsReader? tesseract = null;
         try { tesseract = new TesseractDocsReader(); }
-        catch (Exception ex) { warnings.Add("Tesseract no disponible: " + ex.GetType().Name + ". Descomprimí toda la carpeta; se usará Windows OCR."); }
+        catch (Exception ex) { MessageBox.Show(this, "Tesseract no disponible: " + ex.GetType().Name + ". Descomprimí toda la carpeta."); return; }
         using var tess = tesseract;
         Hide();
         try
@@ -683,23 +683,19 @@ public sealed partial class BubbleMainForm : Form
                     }
                     if (previous is not null) moved = true;
                     unchanged = 0;
-                    // Choose one engine for this entire scan. Never union independent
-                    // OCR interpretations of the same image.
-                    string text;
-                    string engine = tess is null ? "Windows" : "Tesseract";
-                    if (tess is not null)
-                    {
-                        try { text = await Task.Run(() => OcrService.ReadDocsTesseractFocused(frame, tess), token); }
-                        catch (Exception ex) when (ex is not OperationCanceledException)
-                        { warnings.Add("Tesseract falló: " + ex.GetType().Name + ". Lectura detenida; no se mezclan motores."); break; }
-                    }
-                    else text = await OcrService.ReadCdcRowsAsync(frame);
-                    var parsed = PassengerDocumentParser.ParseFocusedPage(text, flightDestination);
+                    List<string> bandTexts;
+                    try { bandTexts = await Task.Run(() => OcrService.ReadDocsTesseractBands(frame, tess!, token), token); }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    { warnings.Add("Tesseract falló: " + ex.GetType().Name + ". Lectura detenida."); break; }
+                    if (bandTexts.Count == 0)
+                    { warnings.Add("No se detectaron separadores horizontales completos. Ajustar selección para incluir las líneas de Sabre."); break; }
+                    var parsed = PassengerDocumentParser.ParseFocusedBands(bandTexts, flightDestination);
                     var docs = parsed.Documents;
                     var rows = parsed.Rows;
-                    diagnostics.Add($"Pantalla {page + 1}: motor={engine}, filas={rows.Count}, DOCS con nacionalidad={docs.Count}, sin asociación={parsed.Unanchored}, rechazados={parsed.Rejected}, caracteres={text.Length}, barras={text.Count(c => c == '/')}");
+                    var associated = docs.Where(d => d.PassengerRow.Length > 0).Select(d => d.PassengerRow).Distinct().Count();
+                    diagnostics.Add($"Pantalla {page + 1}: motor=Tesseract por bloques, bloques={bandTexts.Count}, filas OCR={rows.Count}, filas asociadas={associated}, DOCS={docs.Count}, sin asociación={parsed.Unanchored}, rechazados={parsed.Rejected}");
                     if (lastRows is not null && !lastRows.Overlaps(rows))
-                        warnings.Add("Capturas sin filas comunes: posible salto o error OCR. Revisar continuidad.");
+                    { warnings.Add("Capturas sin filas comunes. Scroll detenido; comprobar continuidad manualmente."); break; }
                     visible.UnionWith(rows);
                     if (rows.Count == 0) warnings.Add("Una pantalla no mostró números de pasajero con destino reconocible.");
                     foreach (var doc in docs)
@@ -708,7 +704,7 @@ public sealed partial class BubbleMainForm : Form
                     previous?.Dispose();
                     previous = (Bitmap)frame.Clone();
                     if (onePage) { warnings.Add("Prueba de una pantalla: lectura parcial, no es la lista completa."); break; }
-                    if (docs.Count == 0 || rows.Count == 0 || (rows.Count >= 4 && docs.Count(d => d.PassengerRow.Length > 0) * 2 < rows.Count))
+                    if (docs.Count == 0 || rows.Count == 0 || associated * 2 < bandTexts.Count)
                     { warnings.Add("Pantalla con cobertura OCR insuficiente. Se detuvo el scroll para evitar omitir pasajeros. Ajustar recorte o escala de Sabre y repetir."); break; }
                     if (page == 149) warnings.Add("Límite de 150 capturas alcanzado. Continuar desde esta pantalla.");
                 }
@@ -723,6 +719,7 @@ public sealed partial class BubbleMainForm : Form
         if (conflicts.Count > 0) warnings.Add($"{conflicts.Count} documentos con datos contradictorios; bloqueados para consulta.");
         if (visible.Except(recognized).Any())
             warnings.Add("Filas visibles sin DOCS legible: " + string.Join(", ", visible.Except(recognized).OrderBy(x => int.Parse(x))));
+        warnings.Add("Solo se leen bloques entre separadores; los bordes cortados y las filas omitidas deben verificarse en Sabre.");
         if (unique.Count == 0) warnings.Add("No se reconocieron documentos. Revisar el recorte y seleccionar desde Nbr hasta el final de las líneas DOCS.");
         if (unique.Values.Any(d => d.Destination.Length == 0)) warnings.Add("Hay documentos sin destino leído; verificar fila en Sabre.");
         _status.Text = $"DOCS: {unique.Count} documentos únicos. Verificar cobertura contra Sabre.";
@@ -730,7 +727,7 @@ public sealed partial class BubbleMainForm : Form
         foreach (var rowNumber in visible.Except(recognized).OrderBy(x => int.Parse(x)))
             resultDocs.Add(new PassengerDocument { PassengerRow = rowNumber });
         resultDocs = resultDocs.OrderBy(d => int.TryParse(d.PassengerRow, out var number) ? number : int.MaxValue).ToList();
-        var coverage = $"Destino de tramo confirmado: {flightDestination} | Motor: {(tess is null ? "Windows" : "Tesseract")} | Filas detectadas: {visible.Count} | filas con nacionalidad candidata: {recognized.Count} | DOCS estructurados únicos: {unique.Count} | conflictos: {conflicts.Count}";
+        var coverage = $"Destino de tramo confirmado: {flightDestination} | Motor: Tesseract por bloques | Filas detectadas: {visible.Count} | filas con nacionalidad candidata: {recognized.Count} | DOCS estructurados únicos: {unique.Count} | conflictos: {conflicts.Count}";
         using var results = new PassengerDocumentsForm(resultDocs, coverage + "\r\n" + string.Join("\r\n", warnings), string.Join("\r\n", diagnostics));
         ShowForegroundDialog(results);
     }

@@ -11,9 +11,9 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <AssemblyName>AEPControl</AssemblyName>
-    <Version>2.35.2</Version>
-    <FileVersion>2.35.2.0</FileVersion>
-    <AssemblyVersion>2.35.2.0</AssemblyVersion>
+    <Version>2.35.3</Version>
+    <FileVersion>2.35.3.0</FileVersion>
+    <AssemblyVersion>2.35.3.0</AssemblyVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Tesseract" Version="5.2.0" />

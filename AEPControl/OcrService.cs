@@ -316,6 +316,95 @@ public static class OcrService
         return reader.Read(enhanced, Tesseract.PageSegMode.SingleBlock);
     }
 
+    // Sabre draws thin horizontal separators across the passenger table.
+    // Use their physical position rather than OCR row ordering.
+    public static List<Rectangle> FindDocsRowBands(Bitmap bitmap)
+    {
+        var boundaries = new List<(int Top, int Bottom)>();
+        int x0 = Math.Max(2, bitmap.Width / 25);
+        int x1 = bitmap.Width - x0;
+        if (x1 - x0 < 100) return new();
+        int start = -1;
+        for (int y = 0; y <= bitmap.Height; y++)
+        {
+            int dark = 0, n = 0;
+            if (y < bitmap.Height)
+                for (int x = x0; x < x1; x += 3)
+                {
+                    var c = bitmap.GetPixel(x, y);
+                    if ((c.R * 299 + c.G * 587 + c.B * 114) / 1000 < 195) dark++;
+                    n++;
+                }
+            bool separator = n > 0 && dark >= n * 0.80;
+            if (separator && start < 0) start = y;
+            if (!separator && start >= 0)
+            {
+                boundaries.Add((start, y));
+                start = -1;
+            }
+        }
+        var bands = new List<Rectangle>();
+        for (int i = 1; i < boundaries.Count; i++)
+        {
+            int top = boundaries[i - 1].Bottom + 1;
+            int bottom = boundaries[i].Top - 1;
+            int height = bottom - top;
+            // Ignore header slivers and large areas without a reliable separator.
+            if (height >= 22 && height <= Math.Max(100, bitmap.Height / 3))
+                bands.Add(new Rectangle(0, top, bitmap.Width, height));
+        }
+        return bands;
+    }
+
+    private static Bitmap EnhanceDocsBand(Bitmap source)
+    {
+        var hist = new int[256];
+        int n = 0;
+        for (int y = 0; y < source.Height; y += 2)
+            for (int x = 0; x < source.Width; x += 2)
+            {
+                var c = source.GetPixel(x, y);
+                hist[(c.R * 299 + c.G * 587 + c.B * 114) / 1000]++;
+                n++;
+            }
+        int low = 0, high = 255, count = 0;
+        while (low < 254 && count + hist[low] < Math.Max(1, n / 100)) count += hist[low++];
+        count = 0;
+        while (high > 1 && count + hist[high] < Math.Max(1, n / 100)) count += hist[high--];
+        float scale = high - low >= 35 ? 255f / (high - low) : 1f;
+        float offset = scale == 1f ? 0f : -low / 255f * scale;
+        const int factor = 3, pad = 15;
+        var target = new Bitmap(source.Width * factor + pad * 2, source.Height * factor + pad * 2, PixelFormat.Format24bppRgb);
+        using var g = Graphics.FromImage(target);
+        g.Clear(Color.White);
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        using var attrs = new ImageAttributes();
+        attrs.SetColorMatrix(new ColorMatrix(new[]
+        {
+            new[] { .299f * scale, .299f * scale, .299f * scale, 0f, 0f },
+            new[] { .587f * scale, .587f * scale, .587f * scale, 0f, 0f },
+            new[] { .114f * scale, .114f * scale, .114f * scale, 0f, 0f },
+            new[] { 0f, 0f, 0f, 1f, 0f },
+            new[] { offset, offset, offset, 0f, 1f }
+        }));
+        g.DrawImage(source, new Rectangle(pad, pad, source.Width * factor, source.Height * factor),
+            0, 0, source.Width, source.Height, GraphicsUnit.Pixel, attrs);
+        return target;
+    }
+
+    public static List<string> ReadDocsTesseractBands(Bitmap bitmap, TesseractDocsReader reader, CancellationToken token)
+    {
+        var texts = new List<string>();
+        foreach (var band in FindDocsRowBands(bitmap))
+        {
+            token.ThrowIfCancellationRequested();
+            using var crop = bitmap.Clone(band, PixelFormat.Format24bppRgb);
+            using var enhanced = EnhanceDocsBand(crop);
+            texts.Add(reader.Read(enhanced, Tesseract.PageSegMode.SingleBlock));
+        }
+        return texts;
+    }
+
     private static IEnumerable<(string Language, OcrEngine Engine)> CreateEngines()
     {
         var created = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

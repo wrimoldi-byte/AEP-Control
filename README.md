@@ -1,3 +1,8 @@
+## v2.35.3 — OCR DOCS por bloques físicos
+
+- Detecta separadores horizontales de Sabre, amplía cada bloque por separado y aplica contraste según el histograma. Los bloques no comparten su encabezado; números de fila duplicados en una misma pantalla o fuera de secuencia quedan sin asociación. No mezcla OCR de otros motores.
+- Requiere seleccionar desde Nbr hasta las líneas DOCS completas, incluyendo bordes horizontales. Los bloques cortados se omiten; la cobertura real debe verificarse. Ante falta de solapamiento o baja cobertura detiene el scroll. No autoriza embarque; comprobar documentos e itinerario en Sabre y Timatic.
+
 ## v2.35.2 — DOCS enfocado en nacionalidad
 
 - Seleccionar mitad izquierda de la tabla Sabre y confirmar manualmente el IATA del tramo. El código no representa el itinerario completo. Un destino OCR incompatible bloquea la consulta.

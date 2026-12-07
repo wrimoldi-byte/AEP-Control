@@ -215,6 +215,26 @@ internal static class Program
         Check(focused.Documents[1].PassengerRow == "2" && focused.Documents[1].Destination == "LIM" &&
             focused.Documents[2].Destination == "" && focused.Documents[2].ReadingNote.Length > 0 &&
             focused.Documents[3].PassengerRow == "", "Confirmed segment destination does not override conflicting OCR or surname mismatch");
+        var bands = PassengerDocumentParser.ParseFocusedBands(new[] {
+            "1 EJEMPLO ANA\nP/PE/TEST1234/PE/25APR1973/M/19APR2032/EJEMPLO/ANA",
+            "2 PRUEBA LUIS\nP/CO/TEST1235/CO/17JUL1980/F/17JUL2032/PRUEBA/LUIS",
+            "2 MUESTRA EVA\nP/PE/TEST1236/PE/01JAN1980/F/01JAN2030/MUESTRA/EVA",
+            "P/AR/TEST1237/AR/01JAN1980/F/01JAN2030/EJEMPLO/ANA"
+        }, "LIM");
+        Check(bands.Documents.Count == 4 && bands.Documents[0].PassengerRow == "1" &&
+            bands.Documents.Skip(1).All(d => d.PassengerRow == "" && d.Destination == "" && d.ReadingNote.Length > 0),
+            "Physical DOCS blocks never inherit another header and duplicate rows remain unassociated");
+        using (var sample = new Bitmap(600, 240))
+        {
+            using (var g = Graphics.FromImage(sample))
+            {
+                g.Clear(Color.White);
+                g.FillRectangle(Brushes.SteelBlue, 0, 0, 600, 20);
+                foreach (int y in new[] { 22, 90, 158, 226 }) g.DrawLine(Pens.Gray, 0, y, 599, y);
+                g.DrawString("1 EJEMPLO", SystemFonts.DefaultFont, Brushes.Black, 15, 32);
+            }
+            Check(OcrService.FindDocsRowBands(sample).Count == 3, "Physical Sabre horizontal separators isolate rows");
+        }
         var profile = VisaProfile.FromDocument(docs[0], new DateTime(2026, 12, 6));
         var prompt = VisaLookupClient.BuildPrompt(profile, new DateTime(2026, 12, 6));
         Check(profile.Nationality == "USA" && profile.Issuer == "ARG" && !prompt.Contains("TEST0001") && !prompt.Contains("EJEMPLO"), "Visa request excludes identifying DOCS data");
